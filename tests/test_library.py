@@ -16,6 +16,7 @@ def test_doctor(app):
     assert r["broken_links"] == [{"key": "Curie:2010a", "link": "../.Trash/Curie2010a-00.pdf"}]
     assert r["unlinked_files"] == ["Stray1990a-00.pdf"]
     assert r["misspelled_fields"][0]["meant"] == "journal"
+    assert r["uneven_braces"] == []
     assert app.lib.find("newton:2001b").journal == "Journal of Tests"
     assert app.lib.find("Newton:2001b").groups == ["Tides & Co"]
     with pytest.raises(BibctlError, match="Did you mean Newton:2001b"):

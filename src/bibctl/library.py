@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import BibctlError, bdsk, tex
-from .bibfile import Document, Entry
+from .bibfile import Document, Entry, balanced, unquote
 from .config import Config
 from .store import Store, sha
 
@@ -369,6 +369,11 @@ class Library:
         report["broken_entries"] = [
             {"text": it.raw[:80].strip(), "error": it.error} for it in doc.items if it.kind == "broken"
         ]
+        # JabRef skips these entries; BibTeX accepts them
+        report["uneven_braces"] = [
+            {"key": u, "field": f.name} for u, p in papers.items() for f in p.entry.fields
+            if not balanced(unquote(f.raw))
+        ]  # fmt: skip
         counts = Counter(p.key for p in papers.values())
         report["repeated_keys"] = [
             {"key": k, "titles": [p.title for p in papers.values() if p.key == k]}

@@ -1,9 +1,9 @@
 import pytest
 
 from bibctl import BibctlError, bdsk
-from bibctl.bibfile import Document, Entry, quote
+from bibctl.bibfile import Document, Entry, balanced, quote
 from bibctl.library import clean_doi, identifiers
-from bibctl.sources import parse_identifier
+from bibctl.sources import parse_identifier, strip_markup
 from bibctl.tex import last_name, norm_title, to_text
 
 ODD = """\ufeffstray text, me@example.org {not an entry}
@@ -102,3 +102,17 @@ def test_deep_braces_and_repeated_parsing():
     assert a.entries()[0].raw_value("title") == deep and a.entries()[0].get("note") == "ok"
     a.entries()[1].set("title", "changed")  # must not leak into another copy
     assert b.entries()[1].get("title") == "b" and b.text() == text
+
+
+@pytest.mark.parametrize("value, ok", [
+    (r"20\{\%} of galaxies", False),  # BibTeX counts \{, JabRef doesn't
+    (r"ends in a backslash\\"[:-1], False),
+    (r"$\{x\}$ and {Kepler}", True),
+    (r"$\left\lbrace x \right.$", True),
+])  # fmt: skip
+def test_braces_must_pair_up_for_every_program(value, ok):
+    assert balanced(value) == ok
+    if not ok:
+        with pytest.raises(BibctlError, match="unbalanced"):
+            quote(value)
+        assert balanced(strip_markup(value))

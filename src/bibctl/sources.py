@@ -76,6 +76,9 @@ def strip_markup(s: str) -> str:
     s = re.sub(r"<(mml:)?annotation.*?</(mml:)?annotation>", "", s, flags=re.S)
     s = html.unescape(html.unescape(re.sub(r"</?[A-Za-z][^<>]*>", "", s)))
     s = re.sub(r"\s+", " ", s).strip()
+    if balanced(s):
+        return s
+    s = s.rstrip("\\").replace("\\{", "\\lbrace ").replace("\\}", "\\rbrace ")
     return s if balanced(s) else s.replace("{", "(").replace("}", ")")
 
 

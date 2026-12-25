@@ -19,6 +19,7 @@ _START = re.compile(r"@([A-Za-z]+)\s*([{(])")
 _KEY = re.compile(r"[^,\s})]*")
 _LINE_START = re.compile(r"^@[A-Za-z]+\s*[{(]", re.M)
 _BRACE = re.compile(r"[{}]")
+_UNESCAPED_BRACE = re.compile(r"\\.|[{}]", re.S)
 _BRACE_OR_QUOTE = re.compile(r'[{}"]')
 _BRACE_OR_PAREN = re.compile(r"[{})]")
 _NAME = re.compile(r"[^\s=,{}()\"#%]+")
@@ -216,12 +217,18 @@ def display_name(name: str) -> str:
 
 
 def balanced(value: str) -> bool:
-    depth = 0
-    for m in _BRACE.finditer(value):
-        depth += 1 if m.group() == "{" else -1
-        if depth < 0:
+    """Whether braces pair up, both for BibTeX, which counts \\{ and \\}, and for JabRef, which doesn't."""
+    if (len(value) - len(value.rstrip("\\"))) % 2:
+        return False  # it would escape the closing brace
+    for braces in (_BRACE, _UNESCAPED_BRACE):
+        depth = 0
+        for m in braces.finditer(value):
+            depth += {"{": 1, "}": -1}.get(m.group(), 0)
+            if depth < 0:
+                return False
+        if depth:
             return False
-    return depth == 0
+    return True
 
 
 def quote(value: str, name: str = "") -> str:
@@ -229,7 +236,10 @@ def quote(value: str, name: str = "") -> str:
     if name.lower() == "month" and value.lower()[:3] in MONTHS:
         return value.lower()[:3]
     if not balanced(value):
-        raise BibctlError(f"unbalanced braces in {name or 'value'}: {value[:80]!r}")
+        raise BibctlError(
+            f"unbalanced braces in {name or 'value'}: {value[:80]!r} "
+            "(\\{ and \\} must pair up too; use \\lbrace and \\rbrace for single ones)"
+        )
     return "{" + value + "}"
 
 
