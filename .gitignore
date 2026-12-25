@@ -9,3 +9,6 @@ dist/
 *.bib
 *.sqlite*
 .env
+
+# Reports about your own library
+reports/

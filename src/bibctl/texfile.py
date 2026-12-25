@@ -13,7 +13,7 @@ from .library import Library
 _CITE = re.compile(r"\\(?:no)?[A-Za-z]*cite[A-Za-z]*\*?\s*(?:\[[^\]]*\]\s*){0,2}\{([^{}]*)\}")
 _INPUT = re.compile(r"\\(?:input|include|subfile)\s*\{([^{}]+)\}")
 #: Private or bulky fields that a manuscript's .bib does not need.
-_DROP = re.compile(r"(bdsk-.*|abstract|annote|n1|n2|date-added|date-modified|pdf-source|ty|"
+_DROP = re.compile(r"(bdsk-.*|abstract(-source)?|summary(-source)?|annote|n1|n2|date-added|date-modified|pdf-source|ty|"
                    r"adsnote|adscomment|rating|read|local-url)$", re.I)  # fmt: skip
 
 

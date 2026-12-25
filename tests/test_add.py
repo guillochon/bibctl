@@ -102,9 +102,31 @@ def test_fixes(app, folder, web):
 
 
 def test_a_wrong_identifier_does_not_pull_in_another_paper(app, web):
-    web.paper("2011ApJ...700....1C", "Unrelated Work on Volcanoes", "{Curie}, M.", "2011", "10.5/c", "1001.00001")
+    web.paper("2011ApJ...700....1S", "Unrelated Work on Volcanoes", "{Smith}, J.", "2011", "10.5/c", "1001.00001")
     r = app.fixer.propose("abstract", keys=["Curie:2010a"])
     assert r["fixes"] == [] and r["no_fix_found"] == ["Curie:2010a"]
+
+
+def test_published_versions(app, web):
+    app.lib.edit("Curie:2010a", {"pages": "5--9", "eid": "arXiv:1001.00001"})
+    web.paper("2011ApJ...700....5C", "Radium Glows", "{Curie}, M.", "2011", "10.5555/curie", "1001.00001")
+    web.papers["2011ApJ...700....5C"]["bib"] = web.papers["2011ApJ...700....5C"]["bib"].replace(
+        " year", " pages = {5},\n year")  # fmt: skip
+    r = app.fixer.propose("published")
+    change = r["fixes"][0]["set"]
+    assert change["title"] == "{Radium Glows}" and "new title" in r["fixes"][0]["why"]
+    assert "pages" not in change  # SciX has only the first page
+    assert change["eid"] is None and change["jornal"] is None and change["journal"] == "\\apj"
+    # The published version is already another entry.
+    app.lib.edit("Newton:2001b", {"doi": "10.5555/CURIE"})
+    r = app.fixer.propose("published")
+    assert r["fixes"] == [] and r["already_in_library"][0]["same_paper"] == ["Newton:2001b"]
+
+
+def test_old_arxiv_records_are_not_publications(app, web):
+    web.paper("2010astro.ph..0001C", "Glowing in the Dark: a Radium Survey", "{Curie}, M.", "2010",
+              arxiv="1001.00001", journal="arXiv e-prints")  # fmt: skip
+    assert app.fixer.propose("published")["no_fix_found"] == ["Curie:2010a"]
 
 
 def test_tex(app, folder):
@@ -159,6 +181,12 @@ def test_mcp_server(app):
             assert "Falling Apples" in r.content[0].text
             r = await c.call_tool("edit_entry", {"key": "Newton:2001b", "fields": {"month": None, "volume": "9"}})
             assert not r.is_error
+            parts = dict.fromkeys(["question", "method", "findings", "caveats", "useful_for"], "Pears.")
+            r = await c.call_tool("set_summary", {"key": "Newton:2001b", "based_on": "pdf", **parts})
+            assert not r.is_error
+            for name in ("get_summary", "get_citations"):
+                r = await c.call_tool(name, {"key": "Newton:2001b"})
+                assert not r.is_error and "Newton:2001b" in r.content[0].text
             r = await c.call_tool("get_entry", {"key": "Nope"})
             assert r.is_error and "no entry" in r.content[0].text
 

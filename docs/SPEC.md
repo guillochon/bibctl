@@ -19,6 +19,9 @@ It is built for libraries created by BibDesk and keeps them readable by BibDesk.
 | Paywalled journal PDF | File the next available copy, mark it as not published, allow a later swap. |
 | Cite keys | `Author:YYYYa`, next free letter. Existing keys are never renamed. |
 | Notes | In the entry's `Annote` field. |
+| Abstracts | In `Abstract`, from Valency when it has one, otherwise from the PDF. |
+| Summaries | In `Summary`, under fixed headings, written on demand. A skill says when it makes sense. |
+| Citation graph | In a local database, not in the `.bib` file. |
 | Problems in old entries | Reported, then fixed in approved, undoable batches. |
 | Client | Claude Code, over stdio. No remote server. |
 | Distribution | Public GitHub repo, MIT license. |
@@ -81,6 +84,29 @@ again since.
 - The library may be on a slow network drive: searches must use only the local index, and
   must work when the drive is offline.
 
+## Abstracts and summaries
+
+- `Abstract` is the paper's own text. `Abstract-Source` records whether it came from Valency, was
+  copied from the PDF, or was written from a paper that prints none.
+- `Summary` holds five parts, one per line: Question, Method, Findings, Caveats, Useful for.
+  `Summary-Source` records whether it was based on the PDF or only the abstract, and the date.
+- bibctl only stores them. Claude writes them, following `skills/bibctl-summaries`. Valency is a
+  connector in Claude, so the skill uses it and bibctl does not.
+- Neither is overwritten unless asked. Summaries are searchable, and both are left out of exports.
+- Other sources of summaries were tried on 2026-12-25 with papers from a real astronomy library.
+  alphaXiv had a report for 1 of 14, and Semantic Scholar a one-sentence summary for 25 of 300, at
+  least one of them about another paper. Neither is used.
+
+## Citation graph
+
+- Reference lists come from SciX, then Crossref, and are stored whole in `citations.sqlite`. A
+  paper added later is therefore linked to those already citing it without fetching them again.
+- Papers are matched by DOI, arXiv ID and every bibcode SciX lists, so a new cite key or a
+  preprint that gets published keeps its links. A paper found by identifier must also match on title,
+  or on arXiv ID and first author.
+- "Cites nothing here" and "no reference list known" are told apart.
+- Papers without a reference list are asked about again after 30 days.
+
 ## Adding a paper
 
 Input is a DOI, arXiv ID, ADS/SciX bibcode, URL or local PDF.
@@ -115,6 +141,9 @@ Both interfaces call the same core, so they behave the same way.
 | `attach` | `attach_pdf` | File or replace a PDF |
 | `edit` | `edit_entry` | Change fields |
 | `note` | `add_note` | Append to `Annote` |
+| `summary` | `get_summary`, `set_summary`, `set_abstract`, `list_missing` | Abstracts and summaries |
+| `cites` | `get_citations` | What a paper cites in the library, and what cites it |
+| `graph` | `citation_graph`, `update_citations` | Links among papers; fetch reference lists |
 | `group` | `list_groups`, `edit_group` | List and edit static groups |
 | `rm` | `delete_entry` | Two-step delete |
 | `export` | `export_bib` | Write a `.bib` subset by keys or from a `.tex` file |
@@ -127,7 +156,7 @@ Both interfaces call the same core, so they behave the same way.
 | `init` | none | Choose the library |
 | `mcp` | none | Run the MCP server |
 
-`export` leaves out `Bdsk-*` fields, abstracts and notes, so private notes do not end up in
+`export` leaves out `Bdsk-*` fields, abstracts, summaries and notes, so private notes do not end up in
 a manuscript's repository.
 
 `doctor` reports: repeated keys, likely duplicate papers, entries with no PDF, PDFs no

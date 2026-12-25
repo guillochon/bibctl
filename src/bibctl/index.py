@@ -145,7 +145,8 @@ class Index:
         papers = self.lib.papers()
         for uid, p in papers.items():
             who = "; ".join([*p.authors, p.year, p.journal, p.uid])
-            row = (p.title, who, p.abstract, p.keywords, p.notes)
+            notes = f"{p.notes}\n{p.summary_text}".strip() if p.summary_text else p.notes
+            row = (p.title, who, p.abstract, p.keywords, notes)
             prev = old.pop(uid, None)
             if prev and prev[2:] == row:
                 continue

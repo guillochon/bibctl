@@ -8,11 +8,10 @@ import time
 from pathlib import Path
 
 from . import BibctlError, bdsk, tex
-from .add import raw_fields
 from .bibfile import MONTHS
 from .index import Index
 from .library import TYPOS, Library, norm, published
-from .sources import Record, Sources
+from .sources import Record, Sources, retitled, same_surname
 from .store import sha
 
 KINDS = {
@@ -23,6 +22,11 @@ KINDS = {
     "links": "repair or remove links to PDFs that are not there",
     "keys": "give a new key to later entries that repeat one",
 }
+
+
+def _plain(value: str) -> str:
+    """For comparing field values: page dashes and letter case don't matter."""
+    return re.sub(r"[-–]+", "-", value).lower()
 
 
 class Fixer:
@@ -44,6 +48,7 @@ class Fixer:
             raise BibctlError(f"unknown kind {kind!r}; use one of {', '.join(KINDS)}")
         only = {self.lib.find(k).uid for k in keys}
         papers = {u: p for u, p in self.lib.papers().items() if not only or u in only}
+        self._in_library: list[dict] = []
         items, unsolved = getattr(self, f"_{kind}")(papers, max(1, min(limit, 200)))
         for n, item in enumerate(items, 1):
             item["n"] = n
@@ -59,6 +64,8 @@ class Fixer:
             out["plan"] = None
         if unsolved:
             out["no_fix_found"] = unsolved
+        if self._in_library:
+            out["already_in_library"] = self._in_library
         return out
 
     def apply(self, plan_id: str, accept: list[int] | None = None) -> dict:
@@ -127,28 +134,20 @@ class Fixer:
                             break
         return out
 
-    def _by_title(self, paper) -> Record | None:
-        """An exact match on title, first author and year."""
-        if not paper.authors or not paper.year.isdigit() or len(tex.norm_title(paper.title)) < 15:
-            return None
-        title = re.sub(r"[^\w\s-]", " ", tex.ascii_fold(paper.title))
-        author = re.sub(r'["\\]', "", tex.last_name(paper.authors[0]))
-        y = int(paper.year)
-        docs = self.sources.scix_search(f'title:"{title}" author:"^{author}" year:{y - 1}-{y + 1}', 5)
-        same = [d for d in docs
-                if tex.norm_title((d.get("title") or [""])[0]) == tex.norm_title(paper.title)]  # fmt: skip
-        return self.sources.scix_records(same)[0] if len(same) == 1 else None
-
     def _found(self, todo: dict, limit: int) -> tuple[dict[str, Record], list[str]]:
         part = dict(list(todo.items())[:limit])
         found = self._records({u: p.ids for u, p in part.items() if p.ids})
         for u, p in part.items():
-            if u not in found and (rec := self._by_title(p)):
-                found[u] = rec
-        # A wrong identifier in an old entry must not pull in another paper's data.
+            if u not in found and (doc := self.sources.scix_by_title(p)):
+                found[u] = self.sources.scix_records([doc])[0]
+        # A wrong identifier in an old entry must not pull in another paper's data. Journals do
+        # retitle papers, though, so the same arXiv ID and first author are enough.
         for u in list(found):
-            a, b = tex.norm_title(part[u].title), tex.norm_title(found[u].title)
-            if a[:25] != b[:25] and a not in b and b not in a:
+            p, r = part[u], found[u]
+            same_arxiv = "arxiv" in p.ids and p.ids["arxiv"] == r.ids.get("arxiv")
+            if retitled(p.title, r.title) and not (
+                same_arxiv and p.authors and same_surname(p.authors[0], r.first_author)
+            ):
                 del found[u]
         return found, [u for u in part if u not in found]
 
@@ -172,24 +171,47 @@ class Fixer:
         return fixes, missing + [u for u, r in found.items() if not r.fields.get("abstract")]
 
     def _published(self, papers: dict, limit: int):
-        todo = {u: p for u, p in papers.items()
-                if not published(p.entry) and not any(n in p.entry for n in TYPOS)}  # fmt: skip
-        found, missing = self._found(todo, limit)
+        def preprint(p) -> bool:
+            wrong = [p.entry.get(n) for n in p.entry.names() if TYPOS.get(n) == "journal"]
+            return not published(p.entry) and all("arxiv" in w.lower() for w in wrong)
+
+        found, missing = self._found({u: p for u, p in papers.items() if preprint(p)}, limit)
+        owners: dict[str, list[str]] = {}
+        for u, p in self.lib.papers().items():
+            if doi := (found[u].ids.get("doi") if u in found else p.ids.get("doi")):
+                owners.setdefault(doi.lower(), []).append(u)
         fixes = []
         for u, r in found.items():
-            if "arxiv" in r.ids["bibcode"].lower() or not r.fields.get("journal"):
+            journal = r.fields.get("journal", "")
+            if not journal or "arxiv" in journal.lower():
                 missing.append(u)
                 continue
-            raw = raw_fields(r)
-            new = {n: r.fields[n] for n in ("journal", "volume", "number", "pages", "eid", "year",
-                                            "month", "doi", "adsurl") if n in raw}  # fmt: skip
-            if "month" in new and new["month"][:3].lower() not in MONTHS:
-                del new["month"]
+            others = [o for o in owners.get(r.ids.get("doi", "").lower(), []) if o != u]
+            if others:
+                self._in_library.append({"key": u, "same_paper": others,
+                                         "published_as": r.ids["bibcode"]})  # fmt: skip
+                continue
             old = papers[u].entry
-            new = {n: v for n, v in new.items() if old.get(n) != v}
-            if new:
-                fixes.append({"key": u, "set": new, "why": f"published as {r.ids['bibcode']}",
-                              "was": {n: old.get(n) for n in new if old.get(n)}})  # fmt: skip
+            new: dict[str, str | None] = {}
+            for n in ("journal", "volume", "number", "pages", "eid", "year", "month", "doi", "adsurl"):
+                value, before = r.fields.get(n), old.get(n)
+                if n == "month" and (value or "")[:3].lower() not in MONTHS:
+                    continue
+                if value and _plain(value) != _plain(before):
+                    if n == "pages" and _plain(before).startswith(_plain(value) + "-"):
+                        continue  # the entry already has the whole range
+                    new[n] = value
+                elif not value and "arxiv" in before.lower() and n in ("pages", "eid"):
+                    new[n] = None
+            for n in old.names():
+                if TYPOS.get(n) == "journal":
+                    new[n] = None
+            why = f"published as {r.ids['bibcode']}"
+            if retitled(papers[u].title, r.title):
+                new["title"] = r.fields["title"]
+                why += ", with a new title"
+            fixes.append({"key": u, "set": new, "why": why,
+                          "was": {n: old.get(n) for n in new if old.get(n)}})  # fmt: skip
         return fixes, missing
 
     def _fields(self, papers: dict, limit: int):

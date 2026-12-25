@@ -119,16 +119,17 @@ class FakeWeb:
 
     def __init__(self):
         self.papers = {}
+        self.crossref = {}  # DOI to the DOIs it cites
         self.pdfs = {}
         self.calls = []
 
     def paper(self, bibcode, title, author, year, doi=None, arxiv=None, journal="\\apj",
-              abstract="An abstract with 50% more text.", page_count=2):  # fmt: skip
+              abstract="An abstract with 50% more text.", page_count=2, refs=()):  # fmt: skip
         ids = [bibcode] + ([doi] if doi else []) + ([f"arXiv:{arxiv}"] if arxiv else [])
         self.papers[bibcode] = {
             "doc": {"bibcode": bibcode, "title": [title], "author": [author], "year": year,
                     "identifier": ids, "doi": [doi] if doi else [], "abstract": abstract,
-                    "page_count": page_count},
+                    "page_count": page_count, "reference": list(refs)},
             "bib": f"@ARTICLE{{{bibcode},\n author = {{{author}}},\n title = \"{{{title}}}\",\n"
                    f" journal = {{{journal}}},\n year = {year},\n month = apr,\n volume = {{7}},\n"
                    + (f" doi = {{{doi}}},\n" if doi else "")
@@ -150,6 +151,9 @@ class FakeWeb:
         if "/export/bibtex" in url:
             codes = json.loads(request.content)["bibcode"]
             return httpx.Response(200, json={"export": "\n".join(self.papers[c]["bib"] for c in codes)})
+        for doi, refs in self.crossref.items():
+            if url == f"https://api.crossref.org/works/{doi}":
+                return httpx.Response(200, json={"message": {"reference": [{"DOI": r} for r in refs]}})
         if "/resolver/" in url and url.endswith("pub_pdf"):
             return httpx.Response(200, json={"link": "https://journal.example/paper.pdf"})
         if "journal.example" in url:

@@ -15,7 +15,7 @@ import httpx
 
 from . import BibctlError, __version__, tex
 from .bibfile import MONTHS, Document, balanced
-from .library import ARXIV, BIBCODE, clean_doi
+from .library import ARXIV, BIBCODE, Paper, clean_doi
 
 SCIX = "https://api.adsabs.harvard.edu/v1"
 TOKEN_VARS = ("SCIX_API_TOKEN", "ADS_API_TOKEN", "ADS_DEV_KEY", "ADS_TOKEN")
@@ -81,6 +81,27 @@ def escape(s: str) -> str:
     return re.sub(r"(?<!\\)([&%#])", r"\\\1", strip_markup(s))
 
 
+def retitled(old: str, new: str) -> bool:
+    a, b = tex.norm_title(old), tex.norm_title(new)
+    return a[:25] != b[:25] and a not in b and b not in a
+
+
+def same_surname(a: str, b: str) -> bool:
+    a, b = (re.sub(r"[^a-z]", "", tex.ascii_fold(tex.last_name(x)).lower()) for x in (a, b))
+    return bool(a and b) and (a in b or b in a)
+
+
+def same_paper(paper: Paper, doc: dict) -> bool:
+    """Whether a SciX result found by identifier is really the paper. Old entries hold wrong
+    identifiers, but journals also retitle papers: the same arXiv ID and first author will do."""
+    if not retitled(paper.title, strip_markup((doc.get("title") or [""])[0])):
+        return True
+    arxiv = paper.ids.get("arxiv", "").lower()
+    names = {i.lower().removeprefix("arxiv:") for i in doc.get("identifier") or []}
+    authors = doc.get("author") or [""]
+    return bool(arxiv) and arxiv in names and bool(paper.authors) and same_surname(paper.authors[0], authors[0])
+
+
 def _month(n) -> str:
     return MONTHS[int(n) - 1] if n and 1 <= int(n) <= 12 else ""
 
@@ -123,9 +144,21 @@ class Sources:
             return r.json()
         return None
 
-    def scix_search(self, query: str, rows: int = 10) -> list[dict]:
-        r = self.scix("GET", "/search/query", params={"q": query, "fl": FIELDS, "rows": rows})
+    def scix_search(self, query: str, rows: int = 10, fields: str = FIELDS) -> list[dict]:
+        r = self.scix("GET", "/search/query", params={"q": query, "fl": fields, "rows": rows})
         return r["response"]["docs"] if r else []
+
+    def scix_by_title(self, paper: Paper, fields: str = FIELDS) -> dict | None:
+        """An exact match on title, first author and year."""
+        if not paper.authors or not paper.year.isdigit() or len(tex.norm_title(paper.title)) < 15:
+            return None
+        title = re.sub(r"[^\w\s-]", " ", tex.ascii_fold(paper.title))
+        author = re.sub(r'["\\]', "", tex.last_name(paper.authors[0]))
+        y = int(paper.year)
+        docs = self.scix_search(f'title:"{title}" author:"^{author}" year:{y - 1}-{y + 1}', 5, fields)
+        same = [d for d in docs
+                if tex.norm_title((d.get("title") or [""])[0]) == tex.norm_title(paper.title)]  # fmt: skip
+        return same[0] if len(same) == 1 else None
 
     @staticmethod
     def doc_ids(doc: dict) -> dict[str, str]:
@@ -215,6 +248,17 @@ class Sources:
                      {"doi": m["DOI"].lower()}, strip_markup((m.get("title") or [""])[0]),
                      fields["year"])  # fmt: skip
         return rec, links
+
+    def crossref_references(self, doi: str) -> list[str]:
+        """DOIs in a paper's reference list, where the publisher shares it."""
+        try:
+            r = self.http.get(f"https://api.crossref.org/works/{quote(doi, safe='/')}")
+        except httpx.HTTPError as e:
+            raise BibctlError(f"can't reach Crossref: {type(e).__name__}") from e
+        if r.status_code == 429 or r.status_code >= 500:
+            raise BibctlError(f"Crossref error {r.status_code}; try again later")
+        refs = r.json()["message"].get("reference") or [] if r.status_code == 200 else []
+        return [x["DOI"].lower() for x in refs if x.get("DOI")]
 
     # arXiv
 

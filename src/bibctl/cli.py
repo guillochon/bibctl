@@ -44,6 +44,21 @@ def _parser() -> argparse.ArgumentParser:
     c.add_argument("key")
     c.add_argument("pages", nargs="?", help="e.g. 1-3,7")
     c.add_argument("--file", type=int, default=1)
+    c = cmd("summary", "Show a paper's abstract and structured summary, or list papers without one")
+    c.add_argument("key", nargs="?")
+    c.add_argument("--missing", choices=["abstract", "summary"])
+    c.add_argument("-g", "--group")
+    c.add_argument("-n", "--limit", type=int, default=20)
+    c = cmd("cites", "Show what a paper cites in the library, and what cites it")
+    c.add_argument("key")
+    c.add_argument("-n", "--limit", type=int, default=1000)
+    c = cmd("graph", "Show how papers in the library cite each other")
+    c.add_argument("keys", nargs="*")
+    c.add_argument("-g", "--group")
+    c.add_argument("--neighbours", action="store_true", help="include papers linked to the given ones")
+    c.add_argument("-n", "--limit", type=int, default=20)
+    c.add_argument("--update", action="store_true", help="first fetch missing reference lists")
+    c.add_argument("--refresh", action="store_true", help="first fetch all reference lists again")
     c = cmd("open", "Open a paper's PDF")
     c.add_argument("key")
     c.add_argument("--file", type=int, default=1)
@@ -155,6 +170,10 @@ def _index(app, a) -> dict:
     return out
 
 
+def _progress(done: int, total: int) -> None:
+    print(f"{done}/{total} reference lists", file=sys.stderr, flush=True)
+
+
 def _fix(app, a) -> dict:
     plan = app.fixer.propose(a.kind, a.limit, a.keys)
     if not plan["fixes"]:
@@ -211,13 +230,25 @@ def run(a: argparse.Namespace):
             return app.show(a.key)
         case "read":
             return app.index.read(a.key, a.pages, a.file, max_chars=10**9)
+        case "summary":
+            if a.missing:
+                return app.summaries.missing(a.missing, [a.key] if a.key else [], a.group, a.limit)
+            if not a.key:
+                raise BibctlError("give a key, or --missing abstract or --missing summary")
+            return app.summaries.get(a.key)
+        case "cites":
+            return app.citations.of(a.key, a.limit)
+        case "graph":
+            if a.update or a.refresh:
+                app.citations.update(a.keys, a.refresh, _progress)
+            return app.citations.graph(a.keys, a.group, a.neighbours, a.limit)
         case "open":
             paths = app.lib.pdf_paths(app.lib.find(a.key))
             if not 1 <= a.file <= len(paths):
                 raise BibctlError(f"{a.key} has {len(paths)} file(s)")
             return _open(paths[a.file - 1])
         case "add":
-            return app.adder.add(a.identifier, a.pdf, a.group, not a.no_pdf, a.allow_duplicate)
+            return app.add(a.identifier, a.pdf, a.group, not a.no_pdf, a.allow_duplicate)
         case "attach":
             return app.adder.attach(a.key, a.pdf, a.replace)
         case "edit":

@@ -86,6 +86,7 @@ class Paper:
     journal: str
     abstract: str
     notes: str
+    summary_text: str
     keywords: str
     ids: dict[str, str]
     files: list[tuple[str, str | None]]
@@ -142,6 +143,7 @@ class Library:
                 journal=text("journal") or text("jornal") or text("booktitle"),
                 abstract=text("abstract") or text("n2"),
                 notes=e.get("annote"),
+                summary_text=e.raw_value("summary").strip()[1:-1].replace("\r\n", "\n"),
                 keywords=text("keywords"),
                 ids=identifiers(e),
                 files=bdsk.link_fields(e),
