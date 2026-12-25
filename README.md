@@ -29,7 +29,15 @@ powershell -ExecutionPolicy ByPass -c "irm https://guillochon.github.io/bibctl/i
 The script installs [uv](https://docs.astral.sh/uv/) if you do not already have it, and then uses uv to
 install bibctl. To update bibctl, run the same command again. On Windows, first close any agent that
 is using bibctl, because Windows does not replace a program while it is running. You can read the
-scripts before you run them: [install.sh](docs/install.sh) and [install.ps1](docs/install.ps1).
+scripts before you run them: [install.sh](https://github.com/guillochon/bibctl/blob/main/docs/install.sh)
+and [install.ps1](https://github.com/guillochon/bibctl/blob/main/docs/install.ps1).
+
+The script installs the latest version from GitHub. If you already have uv, you can install the latest
+release from [PyPI](https://pypi.org/project/bibctl/) instead:
+
+```sh
+uv tool install bibctl
+```
 
 After installing, tell bibctl where your library is and build the search index. Indexing a library of a
 few thousand PDFs can take several minutes, or longer if many of them are scans.
@@ -58,6 +66,10 @@ curl -LsSf https://guillochon.github.io/bibctl/install.sh | BIBCTL_EXTRAS=semant
 $env:BIBCTL_EXTRAS = 'semantic'; irm https://guillochon.github.io/bibctl/install.ps1 | iex
 ```
 
+These scripts choose the PyTorch build that suits your GPU. If you install `bibctl[semantic]` from PyPI
+yourself, set the environment variable `UV_TORCH_BACKEND` to `auto` first. Otherwise, on Windows you get
+a build that does not use the GPU.
+
 ## Connecting an agent
 
 Run `bibctl connect` to list the supported agents that are installed on your computer, and then name
@@ -78,7 +90,7 @@ bibctl connect claude codex
 | OpenCode | `opencode` | `~/.agents/skills` |
 
 For each agent, bibctl runs the agent's own `mcp add` command, so that the server is available in all
-of your projects. It also installs a [skill](skills/bibctl-summaries/SKILL.md), which is a set of
+of your projects. It also installs a [skill](https://github.com/guillochon/bibctl/blob/main/skills/bibctl-summaries/SKILL.md), which is a set of
 instructions that the agent follows when it writes abstracts and summaries. Use `--no-skill` if you do
 not want the skill. The agent will see bibctl the next time that you start a session.
 
@@ -179,7 +191,10 @@ uv run pytest
 uv run ruff check
 ```
 
-[docs/SPEC.md](docs/SPEC.md) describes the design.
+[docs/SPEC.md](https://github.com/guillochon/bibctl/blob/main/docs/SPEC.md) describes the design.
+
+To release a version, change it in `pyproject.toml` and `src/bibctl/__init__.py`, run `uv lock`, commit,
+and push a tag such as `v0.1.0`. GitHub Actions then tests the package and publishes it to PyPI.
 
 ## License
 
