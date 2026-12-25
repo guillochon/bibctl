@@ -83,6 +83,9 @@ again since.
   needs a GPU to be quick. Text from OCR is labelled as such when it is read.
 - The library may be on a slow network drive: searches must use only the local index, and
   must work when the drive is offline.
+- The converted library is kept in `library.pickle`, so that a command need not parse the .bib file
+  again. It is used only if the .bib file and bibctl's own code are unchanged. If only the .bib file
+  changed, entries that are the same are reused. It can be deleted at any time.
 
 ## Abstracts and summaries
 

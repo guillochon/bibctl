@@ -158,6 +158,7 @@ class Store:
         self.history = self.dir / "history"
         self.mirror = self.dir / "mirror.bib"
         self._cached: tuple[tuple, bytes, Document] | None = None
+        self.parse: Callable[[bytes], Document] = Document.from_bytes  # used for reading only
 
     # Reading
 
@@ -174,7 +175,7 @@ class Store:
             stamp = self._stamp()
             if not self._cached or self._cached[0] != stamp:
                 data = self.cfg.bib.read_bytes()
-                self._cached = (stamp, data, Document.from_bytes(data))
+                self._cached = (stamp, data, self.parse(data))
                 self._save_mirror(data)
             return self._cached[2], True
         except OSError as e:
@@ -182,7 +183,7 @@ class Store:
                 return self._cached[2], False
             if self.mirror.is_file():
                 data = self.mirror.read_bytes()
-                self._cached = ((), data, Document.from_bytes(data))
+                self._cached = ((), data, self.parse(data))
                 return self._cached[2], False
             raise BibctlError(f"can't read {self.cfg.bib}: {e}") from e
 

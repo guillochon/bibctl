@@ -23,6 +23,20 @@ _REFERENCES = re.compile(r"^\s*(?:\d+\.?\s*)?(REFERENCES|References|BIBLIOGRAPHY
 QUERY_PREFIX = {"bge": "Represent this sentence for searching relevant passages: "}
 
 
+def downloaded(name: str, files: tuple[str, ...]) -> list[Path] | None:
+    """A model's files in Hugging Face's cache, or None if they are not all where they should be."""
+    env = os.environ.get
+    home = env("HF_HOME") or os.path.join(env("XDG_CACHE_HOME") or "~/.cache", "huggingface")
+    hub = env("HF_HUB_CACHE") or env("HUGGINGFACE_HUB_CACHE") or os.path.join(home, "hub")
+    repo = Path(os.path.expandvars(os.path.expanduser(hub)), "models--" + name.replace("/", "--"))
+    try:
+        folder = repo / "snapshots" / (repo / "refs" / "main").read_text("utf-8").strip()
+    except OSError:
+        return None
+    paths = [folder / f for f in files]
+    return paths if all(p.is_file() for p in paths) else None
+
+
 class OnnxEncoder:
     """The same model for one question at a time, without the seconds PyTorch takes to load.
 
@@ -34,11 +48,14 @@ class OnnxEncoder:
 
     def __init__(self, name: str, download: bool = False):
         import onnxruntime
-        from huggingface_hub import hf_hub_download
         from tokenizers import Tokenizer
 
-        model, tokenizer, pooling, config = (
-            Path(hf_hub_download(name, f, local_files_only=not download)) for f in self.FILES)  # fmt: skip
+        paths = None if download else downloaded(name, self.FILES)
+        if not paths:
+            from huggingface_hub import hf_hub_download  # half a second to load
+
+            paths = [Path(hf_hub_download(name, f, local_files_only=not download)) for f in self.FILES]
+        model, tokenizer, pooling, config = paths
         modes = {k for k, v in json.loads(pooling.read_text("utf-8")).items() if k.startswith("pooling_mode_") and v is True}
         if modes not in ({"pooling_mode_cls_token"}, {"pooling_mode_mean_tokens"}):
             raise ValueError(f"unsupported pooling: {modes}")

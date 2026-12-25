@@ -10,7 +10,6 @@ import contextlib
 import sqlite3
 from collections import defaultdict
 from collections.abc import Callable, Iterator
-from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 
 from . import BibctlError, tex
@@ -84,6 +83,8 @@ class Citations:
             sources = self._sources()
             notes = [] if sources.token else ["no SciX token, so only Crossref was used"]
             done = 0
+            from concurrent.futures import ThreadPoolExecutor  # slow to load
+
             with ThreadPoolExecutor(4) as pool:
                 parts = [todo[i : i + BATCH] for i in range(0, len(todo), BATCH)]
                 jobs = [pool.submit(self._fetch, sources, {u: papers[u] for u in part}) for part in parts]

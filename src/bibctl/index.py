@@ -12,8 +12,6 @@ import sqlite3
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator
-from concurrent.futures import ProcessPoolExecutor, as_completed
-from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 
 from . import BibctlError, ocr
@@ -260,6 +258,9 @@ class Index:
         left = dict(args)
         if not left:
             return
+        from concurrent.futures import ProcessPoolExecutor, as_completed  # slow to load
+        from concurrent.futures.process import BrokenProcessPool
+
         try:
             with ProcessPoolExecutor(workers, initializer=lower_priority) as pool:
                 jobs = {pool.submit(job, *a): path for path, a in left.items()}

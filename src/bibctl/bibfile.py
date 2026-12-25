@@ -7,8 +7,8 @@ rewrites only the touched field, so anything not edited is written back byte for
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
 from functools import lru_cache
+from typing import NamedTuple
 
 from . import BibctlError
 
@@ -38,8 +38,7 @@ class ParseError(ValueError):
     pass
 
 
-@dataclass(frozen=True, slots=True)
-class Field:
+class Field(NamedTuple):  # quicker to make and to unpickle than a dataclass
     name: str
     raw: str  # the value exactly as written, delimiters included
     start: int  # offset of the name within the entry

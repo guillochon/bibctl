@@ -9,7 +9,6 @@ import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
-from importlib.resources import files
 from pathlib import Path
 
 from . import BibctlError
@@ -49,6 +48,8 @@ def command() -> str:
 
 
 def skill_text() -> str:
+    from importlib.resources import files  # slow to load
+
     packaged = files("bibctl") / "skills" / SKILL / "SKILL.md"
     if packaged.is_file():
         return packaged.read_text(encoding="utf-8")

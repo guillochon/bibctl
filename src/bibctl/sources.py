@@ -6,7 +6,6 @@ import html
 import os
 import re
 import time
-import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -285,6 +284,8 @@ class Sources:
         except httpx.HTTPError as e:
             raise BibctlError(f"can't reach arXiv: {type(e).__name__}") from e
         a, x = "{http://www.w3.org/2005/Atom}", "{http://arxiv.org/schemas/atom}"
+        import xml.etree.ElementTree as ET
+
         entry = ET.fromstring(r.text).find(f"{a}entry")
         if entry is None or not entry.findtext(f"{a}published"):
             return None

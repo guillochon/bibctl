@@ -11,7 +11,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 
-from . import BibctlError, bdsk, tex
+from . import BibctlError, bdsk, cache, tex
 from .bibfile import Document, Entry, balanced, unquote
 from .config import Config
 from .store import Store, sha
@@ -107,10 +107,27 @@ class Library:
     def __init__(self, cfg: Config):
         self.cfg = cfg
         self.store = Store(cfg)
+        self.store.parse = self._parse
         self._papers: tuple[Document, dict[str, Paper]] | None = None
         self._strings: dict[str, str] = {}
+        self._cache = cfg.state_dir / "library.pickle"
+        self._to_cache: str | None = None  # hash of the library, if it should be saved once converted
 
     # Reading
+
+    def _parse(self, data: bytes) -> Document:
+        """Parse the library, or the first time in a process, take it from the cache."""
+        if self._papers is None:
+            digest = sha(data)
+            if saved := cache.load(self._cache):
+                made_from, doc, papers, self._strings = saved
+                self._papers = doc, papers  # if out of date, papers() still reuses most of it
+                if made_from == digest:
+                    return doc
+            self._to_cache = digest
+        else:
+            self._to_cache = None  # once per process is enough: later changes convert quickly
+        return Document.from_bytes(data)
 
     def papers(self) -> dict[str, Paper]:
         doc, _ = self.store.read()
@@ -157,6 +174,9 @@ class Library:
                 groups=member.get(e.key, []),
             )
         self._papers, self._strings = (doc, out), strings
+        if self._to_cache:
+            cache.save(self._cache, (self._to_cache, doc, out, strings))
+            self._to_cache = None
         return out
 
     def find(self, key: str) -> Paper:
