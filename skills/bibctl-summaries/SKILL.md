@@ -11,7 +11,7 @@ Each entry in the `.bib` file can hold two texts. Keep them apart.
 |---|---|---|
 | What it is | The authors' own abstract | Your reading of the paper, under fixed headings |
 | Which papers | Every paper should have one | Only papers worth it, on demand |
-| Comes from | Valency, otherwise the PDF | The PDF |
+| Comes from | Valency if connected, otherwise the PDF | The PDF |
 | Saved with | `set_abstract` | `set_summary` |
 
 These are tools of the `bibctl` MCP server. Both refuse to overwrite. Pass `replace` only if the
@@ -22,8 +22,8 @@ user asks for a new version. `undo` reverses a save.
 Do this when the user asks for it, or for a paper you just added for them that has none
 (`has_abstract` is false). `list_missing` with `what: "abstract"` finds the rest of the library's.
 
-1. **Valency, if its connector is available.** Its tools include `get_paper_by_id` and
-   `search_by_title`; load them if they are deferred.
+1. **Valency, if its MCP server is connected to you.** Its tools include `get_paper_by_id` and
+   `search_by_title`. If you load tools on demand, look for them.
    - With an arXiv ID in `ids`: `get_paper_by_id`.
    - Without one: `search_by_title` with the full title and a small `limit`. Leave `author` out:
      a surname alone often hides papers that are there.
@@ -32,7 +32,7 @@ Do this when the user asks for it, or for a paper you just added for them that h
      title, such as "light curves" and "lightcurves", are fine.
    - If the text is cut short (it ends in "[abridged]" or breaks off), use the PDF instead.
    - Save it with `source: "valency"`.
-   - Use only the connector. Don't fetch Valency's web pages.
+   - Use only those tools. Don't fetch Valency's web pages.
 2. **Otherwise the PDF.** `read_pdf` with `pages: "1-2"`.
    - Copy the abstract word for word. Rejoin words split across lines, and leave out headers,
      affiliations and keywords. In two-column papers, check that you did not mix the columns.
@@ -85,6 +85,7 @@ in all:
 | `caveats` | Assumptions and limits that would change how the result is used, with pages. Mark your own as "Not discussed:" |
 | `useful_for` | When to come back to this paper or cite it |
 
+- Give your model's name as `written_by`.
 - Every number must be in the text you read. Extracted text often scrambles exponents, subscripts
   and fractions, and OCR misreads digits. Check such numbers against the abstract, or look at the
   page of the PDF itself.

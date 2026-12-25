@@ -114,7 +114,7 @@ def test_a_crash_midway_is_repaired(app, folder):
     token = app.lib.delete("Newton:2001b")["confirm_token"]
     app.lib.delete("Newton:2001b", token)
     # As if the process died after moving the PDF but before writing the library.
-    op = app.lib.store.operations()[0]
+    op = next(app.lib.store.operations())
     app.lib.store._journal({**op, "status": "pending"})
     (folder / "library.bib").write_bytes(before)
     app.lib.edit("Curie:2010a", {"note": "next edit"})
@@ -152,3 +152,12 @@ def test_new_keys_follow_the_style(app):
     assert app.lib.new_key(doc, "{Stray}, X.", "1990") == "Stray:1990b"  # a file has that name
     assert app.lib.new_key(doc, r"{van den H{\o}{\ss}}, X.", "2020") == "van-den-Hoss:2020a"
     assert app.lib.new_key(doc, "{O'Neill}, X.", "2020") == "ONeill:2020a"
+
+
+def test_papers_follow_edits(app):
+    first = app.lib.papers()["Newton:2001b"]
+    app.lib.edit("Curie:2010a", {"title": "Radium Again"})
+    app.lib.group("Tides & Co", [], ["Newton:2001b"], False)
+    papers = app.lib.papers()
+    assert papers["Curie:2010a"].title == "Radium Again"
+    assert papers["Newton:2001b"].title == first.title and papers["Newton:2001b"].groups == []

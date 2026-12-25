@@ -1,4 +1,4 @@
-"""The MCP server: bibctl's operations as tools for Claude, over stdio."""
+"""The MCP server: bibctl's operations as tools for AI agents, over stdio."""
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ The user's own reference library: a BibTeX file and a folder of PDFs.
   Only change the library when asked. `delete_entry` needs a second call with a token: show
   the user what would go and get their yes first.
 - For fixes, show the user the proposals from `propose_fixes` and apply only those approved.
-- `get_summary` is a quick way to recall a paper. A summary is Claude's reading, not the paper:
+- `get_summary` is a quick way to recall a paper. A summary is an agent's reading, not the paper:
   check the PDF before quoting it or relying on a number. Write abstracts and summaries only as
   the bibctl-summaries skill says; without that skill, only when the user asks.
 - Field values are BibTeX: write accents and symbols as LaTeX or Unicode, keep braces balanced.
@@ -130,16 +130,17 @@ def build(app: App | None = None) -> MCPServer:
 
     @tool(WRITE)
     def set_summary(key: str, question: str, method: str, findings: str, caveats: str, useful_for: str,
-                    based_on: Literal["pdf", "abstract"], replace: bool = False) -> dict:  # fmt: skip
+                    based_on: Literal["pdf", "abstract"], written_by: str = "", replace: bool = False) -> dict:  # fmt: skip
         """Save a structured summary of a paper in the .bib file, 150 to 250 words in all.
 
         Write it from the paper's own text and give pages for findings and caveats, like (p. 4).
-        `based_on` must be "abstract" unless you read the PDF. An existing summary is kept unless
+        `based_on` must be "abstract" unless you read the PDF. `written_by` is
+        the name of the model you are, or "AI agent" if you are not sure. An existing summary is kept unless
         `replace` is true.
         """
         sections = {"question": question, "method": method, "findings": findings,
                     "caveats": caveats, "useful_for": useful_for}  # fmt: skip
-        return get().summaries.set_summary(key, sections, based_on, replace)
+        return get().summaries.set_summary(key, sections, based_on, replace, written_by)
 
     @tool(WRITE)
     def set_abstract(key: str, text: str, source: Literal["valency", "pdf", "written"],

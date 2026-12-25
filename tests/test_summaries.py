@@ -14,11 +14,11 @@ PARTS = {
 
 def test_summary_round_trip(app, folder):
     before = (folder / "library.bib").read_bytes()
-    r = app.summaries.set_summary("Newton:2001b", PARTS, "pdf")
+    r = app.summaries.set_summary("Newton:2001b", PARTS, "pdf", written_by="Some Model 5")
     got = app.summaries.get("Newton:2001b")
     assert got["summary"] == r["summary"] and list(got["summary"]) == list(PARTS)
     assert got["summary"]["question"] == "Do apples follow the tides? Method: not a heading here"
-    assert "from the PDF" in got["summary_source"]
+    assert got["summary_source"].startswith("Some Model 5, from the PDF")
     assert got["abstract"].startswith("We study") and got["abstract_source"] is None
     assert app.show("Newton:2001b")[0]["summary"]["caveats"] == "One orchard (p. 1)."
     assert app.search("zorblax", mode="keyword")["results"][0]["key"] == "Newton:2001b"

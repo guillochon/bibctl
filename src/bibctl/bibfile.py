@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 
 from . import BibctlError
 
@@ -15,6 +16,7 @@ NON_ENTRIES = {"comment", "string", "preamble"}
 MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split()
 
 _START = re.compile(r"@([A-Za-z]+)\s*([{(])")
+_KEY = re.compile(r"[^,\s})]*")
 _LINE_START = re.compile(r"^@[A-Za-z]+\s*[{(]", re.M)
 _BRACE = re.compile(r"[{}]")
 _BRACE_OR_QUOTE = re.compile(r'[{}"]')
@@ -23,11 +25,19 @@ _NAME = re.compile(r"[^\s=,{}()\"#%]+")
 _WS = re.compile(r"\s*")
 
 
+def _nested(depth: int) -> str:
+    inner = r"\{[^{}]*+\}" if depth == 1 else _nested(depth - 1)
+    return rf"\{{(?:[^{{}}]++|{inner})*+\}}"
+
+
+_GROUP = re.compile(_nested(6))  # a brace group up to this deep, matched in one step
+
+
 class ParseError(ValueError):
     pass
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class Field:
     name: str
     raw: str  # the value exactly as written, delimiters included
@@ -38,6 +48,8 @@ class Field:
 
 def _close_brace(s: str, i: int) -> int:
     """Offset just past the brace group that opens at s[i]. BibTeX counts escaped braces too."""
+    if m := _GROUP.match(s, i):
+        return m.end()
     depth = 0
     for m in _BRACE.finditer(s, i):
         depth += 1 if m.group() == "{" else -1
@@ -109,6 +121,20 @@ def parse_fields(s: str, i: int) -> tuple[list[Field], int]:
             raise ParseError(f"no comma after field {m.group()!r}")
 
 
+@lru_cache(maxsize=65536)  # the file is read again after every edit, mostly unchanged
+def _parse_entry(raw: str) -> tuple:
+    """Type, key, key position, fields, and fields by name. Shared, so never modified."""
+    m = _START.match(raw)
+    key = _KEY.match(raw, _skip(raw, m.end()))
+    fields, end = parse_fields(raw, key.end())
+    if end != len(raw):
+        raise ParseError("text after the closing brace")
+    by_name: dict[str, Field] = {}
+    for f in fields:
+        by_name.setdefault(f.name.lower(), f)
+    return m.group(1).lower(), key.group(), key.span(), tuple(fields), by_name
+
+
 class Item:
     """Source text that is not a reference: free text, @comment, @string or broken entries."""
 
@@ -124,17 +150,7 @@ class Entry(Item):
         self._parse()
 
     def _parse(self) -> None:
-        m = _START.match(self.raw)
-        self.type = m.group(1).lower()
-        comma = re.compile(r"[^,\s})]*").match(self.raw, _skip(self.raw, m.end()))
-        self.key = comma.group()
-        self._key_span = comma.span()
-        self.fields, end = parse_fields(self.raw, comma.end())
-        if end != len(self.raw):
-            raise ParseError("text after the closing brace")
-        self._by_name: dict[str, Field] = {}
-        for f in self.fields:
-            self._by_name.setdefault(f.name.lower(), f)
+        self.type, self.key, self._key_span, self.fields, self._by_name = _parse_entry(self.raw)
 
     def __contains__(self, name: str) -> bool:
         return name.lower() in self._by_name

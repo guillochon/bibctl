@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from itertools import islice
+
 from . import BibctlError, config, fixes, texfile
 from .add import Adder
 from .citations import Citations
@@ -93,7 +95,7 @@ class App:
 
     def history(self, limit: int = 20) -> list[dict]:
         return [{k: op[k] for k in ("id", "time", "name", "detail", "status")}
-                for op in self.lib.store.operations()[:limit]]  # fmt: skip
+                for op in islice(self.lib.store.operations(), limit)]  # fmt: skip
 
     def undo(self, op_id: str | None = None) -> dict:
         op = self.lib.store.undo(op_id)

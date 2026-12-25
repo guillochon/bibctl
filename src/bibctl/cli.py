@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 from . import BibctlError, __version__, config
+from .connect import AGENTS
 from .fixes import KINDS
 from .ocr import ENGINES
 
@@ -107,6 +108,10 @@ def _parser() -> argparse.ArgumentParser:
     c.add_argument("--ocr", choices=["auto", "off", *ENGINES], help="how to read scans (default: the setting)")
     c.add_argument("--redo-ocr", action="store_true", help="read scans again if another engine did them")
     c.add_argument("--workers", type=int, default=4)
+    c = cmd("connect", "Set bibctl up in coding agents, or list those it can")
+    c.add_argument("agents", nargs="*", metavar="AGENT", help=", ".join(AGENTS))
+    c.add_argument("--no-skill", action="store_true", help="add only the MCP server")
+    c.add_argument("--skill", metavar="FOLDER", help="only copy the skill, into this skills folder")
     cmd("mcp", "Run the MCP server on stdin and stdout")
     return p
 
@@ -211,6 +216,14 @@ def run(a: argparse.Namespace):
             raise BibctlError(f"no such folder: {pdfs}; give it with --pdf-dir")
         cfg = config.Config(bib, pdfs, a.model or config.DEFAULT_MODEL, a.ocr)
         return {"config": str(config.save(cfg)), "bib": str(bib), "pdf_dir": str(pdfs)}
+    if a.cmd == "connect":
+        from . import connect
+
+        if a.skill:
+            return {"skill": connect.install_skill(Path(a.skill).expanduser())}
+        if unknown := [n for n in a.agents if n not in AGENTS]:
+            raise BibctlError(f"unknown agent {unknown[0]!r}; there are {', '.join(AGENTS)}")
+        return connect.connect(a.agents, not a.no_skill) if a.agents else connect.available()
     if a.cmd == "mcp":
         from .server import main as serve
 

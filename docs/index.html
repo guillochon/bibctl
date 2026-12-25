@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>bibctl: your .bib library, open to your agents</title>
+<meta name="description" content="A command-line tool and MCP server for one .bib file and a folder of PDFs. Works with Claude Code, Codex, Gemini CLI, Antigravity, Grok, OpenCode and other MCP agents.">
+<link rel="canonical" href="https://guillochon.github.io/bibctl/">
+<link rel="alternate" type="text/plain" href="llms.txt" title="Instructions for agents">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text x='1' y='25' font-family='monospace' font-weight='700' font-size='27' fill='%23a3195b'>@b</text></svg>">
+<style>
+:root { color-scheme: light dark;
+  --bg: #fff; --ink: #16181d; --soft: #5a6070; --line: #d9dce3; --panel: #f3f4f7;
+  --key: #a3195b; --field: #1f5fa8; --mark: #ffe48a; --mark-ink: #16181d; }
+@media (prefers-color-scheme: dark) { :root {
+  --bg: #14161b; --ink: #e8eaf0; --soft: #a0a7b8; --line: #333845; --panel: #1d2028;
+  --key: #ff86b8; --field: #8fbcff; --mark: #5c4a00; --mark-ink: #fff3c4; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 17px/1.55 system-ui, "Segoe UI", sans-serif; }
+main, footer { max-width: 760px; margin: 0 auto; padding: 0 20px; }
+main { padding-top: clamp(32px, 7vw, 72px); }
+code, pre, .name { font-family: ui-monospace, "Cascadia Code", Menlo, Consolas, monospace; }
+.name { font-size: 1rem; font-weight: 700; color: var(--key); margin: 0 0 12px; }
+h1 { font-size: clamp(1.9rem, 5.6vw, 2.9rem); line-height: 1.12; letter-spacing: -.02em;
+  margin: 0 0 16px; text-wrap: balance; }
+h2 { font-size: 1.2rem; margin: 52px 0 10px; }
+p { margin: 0 0 14px; max-width: 64ch; }
+a { color: var(--field); text-underline-offset: 3px; }
+.lead { color: var(--soft); font-size: 1.1rem; }
+.cmd { margin: 14px 0; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); overflow: hidden; }
+.cmd header { display: flex; justify-content: space-between; align-items: center;
+  padding: 6px 6px 6px 14px; font-size: .88rem; color: var(--soft); }
+.cmd pre { margin: 0; padding: 4px 14px 14px; font-size: .9rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+button { font: inherit; font-size: .88rem; min-width: 76px; padding: 5px 12px; border-radius: 5px;
+  border: 1px solid var(--line); background: var(--bg); color: var(--ink); cursor: pointer; }
+button:hover { border-color: var(--ink); }
+:focus-visible { outline: 2px solid var(--field); outline-offset: 2px; }
+.entry { margin: 32px 0 0; padding: 18px 0; border-block: 1px solid var(--line);
+  font-size: .86rem; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+.entry b { color: var(--key); } .entry i { color: var(--field); font-style: normal; }
+.entry mark { background: var(--mark); color: var(--mark-ink); padding: 1px 3px; border-radius: 2px; }
+.note { font-size: .93rem; color: var(--soft); margin-top: 10px; }
+ul { padding-left: 1.2em; max-width: 64ch; } li { margin: 6px 0; }
+footer { margin-top: 60px; padding-block: 22px 40px; color: var(--soft); font-size: .93rem; }
+footer a { margin-right: 18px; }
+</style>
+</head>
+<body>
+<main>
+<p class="name">bibctl</p>
+<h1>Give your agents the papers you already have</h1>
+<p class="lead">bibctl is a command-line tool and MCP server for one <code>.bib</code> file and a folder of PDFs. Any agent that supports MCP can search, read, add and cite from it.</p>
+
+<section aria-label="Install">
+<div class="cmd" data-os="unix"><header><span>macOS and Linux</span><button type="button">Copy</button></header>
+<pre>curl -LsSf https://guillochon.github.io/bibctl/install.sh | sh</pre></div>
+<div class="cmd" data-os="windows"><header><span>Windows</span><button type="button">Copy</button></header>
+<pre>powershell -ExecutionPolicy ByPass -c "irm https://guillochon.github.io/bibctl/install.ps1 | iex"</pre></div>
+</section>
+
+<h2>Or have your agent do it</h2>
+<p>Paste this into any agent that can run commands.</p>
+<div class="cmd"><header><span>Prompt</span><button type="button">Copy</button></header>
+<pre>Install bibctl for me and connect it to yourself, following https://guillochon.github.io/bibctl/llms.txt. Ask me where my .bib file and PDFs are.</pre></div>
+
+<h2>Then point it at your library</h2>
+<div class="cmd"><header><span>Terminal</span><button type="button">Copy</button></header>
+<pre>bibctl init path/to/library.bib --pdf-dir path/to/pdfs
+bibctl index
+bibctl connect</pre></div>
+<p><code>bibctl connect</code> lists the agents on your computer. Name one to set it up: <code>claude</code>, <code>codex</code>, <code>gemini</code>, <code>antigravity</code>, <code>grok</code> or <code>opencode</code>. For any other, add a local MCP server that runs <code>bibctl mcp</code>.</p>
+
+<h2>It edits only what you ask it to</h2>
+<p>The rest of the file stays as it was, byte for byte. Here an agent has added two fields:</p>
+<pre class="entry">@article{<b>Harris:2020a</b>,
+    <mark><i>Abstract</i> = {Array programming provides a powerful, compact and …},</mark>
+    <mark><i>Abstract-Source</i> = {copied from the PDF},</mark>
+    <i>Author</i> = {Harris, C. R. and Millman, K. J. and …},
+    <i>Journal</i> = {Nature},
+    <i>Title</i> = {Array programming with NumPy},
+    <i>Year</i> = {2020},
+    <i>Bdsk-File-1</i> = {…}}</pre>
+<ul>
+<li>Search titles, abstracts, notes and the text inside PDFs, scans included.</li>
+<li>Add a paper from a DOI, arXiv ID, bibcode, URL or PDF.</li>
+<li>See which papers in your library cite each other.</li>
+<li>Undo any change, PDFs included.</li>
+</ul>
+<p class="note">Made for BibDesk libraries. Metadata comes from SciX (ADS), Crossref and arXiv, so it suits astronomy and physics best.</p>
+</main>
+<footer><a href="https://github.com/guillochon/bibctl">Source and full guide</a><a href="llms.txt">For agents</a>MIT licence</footer>
+<script>
+if (/Win/.test(navigator.platform)) {
+  const w = document.querySelector('[data-os=windows]'); w.parentNode.prepend(w);
+}
+for (const b of document.querySelectorAll('.cmd button')) b.onclick = async () => {
+  const pre = b.closest('.cmd').querySelector('pre');
+  try { await navigator.clipboard.writeText(pre.textContent); b.textContent = 'Copied'; }
+  catch { getSelection().selectAllChildren(pre); b.textContent = 'Selected'; }
+  setTimeout(() => b.textContent = 'Copy', 1600);
+};
+</script>
+</body>
+</html>

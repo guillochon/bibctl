@@ -68,7 +68,7 @@ class Summaries:
         return {"key": key, "abstract": text, "source": ABSTRACT_SOURCES[source], "undo_id": tx.op_id}
 
     def set_summary(self, key: str, sections: dict[str, str], based_on: str,
-                    replace: bool = False) -> dict:  # fmt: skip
+                    replace: bool = False, written_by: str = "") -> dict:  # fmt: skip
         if based_on not in BASES:
             raise BibctlError(f"based_on must be one of {', '.join(BASES)}")
         clean = {k: _clean(sections.get(k, "")) for k in SECTIONS}
@@ -81,7 +81,7 @@ class Summaries:
             if e.get("summary").strip() and not replace:
                 raise BibctlError(f"{key} already has a summary; pass replace to overwrite it")
             e.set("summary", text)
-            e.set("summary-source", f"Claude, from {BASES[based_on]}, {date.today().isoformat()}")
+            e.set("summary-source", f"{_clean(written_by)[:60] or 'AI agent'}, from {BASES[based_on]}, {date.today().isoformat()}")
             self.lib.touch(e)
         return {"key": key, "summary": clean, "source": e.get("summary-source"), "undo_id": tx.op_id}
 

@@ -7,7 +7,7 @@ import os
 import re
 import unicodedata
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 
@@ -108,6 +108,7 @@ class Library:
         self.cfg = cfg
         self.store = Store(cfg)
         self._papers: tuple[Document, dict[str, Paper]] | None = None
+        self._strings: dict[str, str] = {}
 
     # Reading
 
@@ -124,11 +125,17 @@ class Library:
         for name, keys in groups.items():
             for k in keys:
                 member[k].append(name)
+        # Entries that have not changed since the last reading need no new conversion.
+        same = self._papers and self._strings == strings
+        old = {p.entry.raw: p for p in self._papers[1].values()} if same else {}
         out: dict[str, Paper] = {}
         seen: Counter = Counter()
         for e in doc.entries():
             seen[e.key] += 1
             uid = e.key if seen[e.key] == 1 else f"{e.key}#{seen[e.key]}"
+            if prev := old.get(e.raw):
+                out[uid] = replace(prev, uid=uid, entry=e, groups=member.get(e.key, []))
+                continue
 
             def text(name: str, e: Entry = e) -> str:
                 return tex.to_text(e.get(name, strings))
@@ -149,7 +156,7 @@ class Library:
                 files=bdsk.link_fields(e),
                 groups=member.get(e.key, []),
             )
-        self._papers = (doc, out)
+        self._papers, self._strings = (doc, out), strings
         return out
 
     def find(self, key: str) -> Paper:

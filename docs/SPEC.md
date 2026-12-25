@@ -3,7 +3,7 @@
 Status: agreed in interview on 2026-12-25 and implemented as version 0.1.0.
 
 bibctl is a command-line tool and MCP server for a reference library made of one
-`.bib` file and a folder of PDFs. It lets Claude find, read, add, cite and tidy papers.
+`.bib` file and a folder of PDFs. It lets AI agents find, read, add, cite and tidy papers.
 It is built for libraries created by BibDesk and keeps them readable by BibDesk.
 
 ## Decisions
@@ -14,7 +14,7 @@ It is built for libraries created by BibDesk and keeps them readable by BibDesk.
 | Uses | Find and read, add papers, cite while writing, clean up and organize. |
 | PDF search | Keyword index plus search by meaning, both local. |
 | Scanned PDFs | Read with the operating system's OCR. RapidOCR is an optional extra that bibctl suggests. |
-| Writes from Claude | Applied at once, with a backup and undo. Deletes need confirmation. |
+| Writes from agents | Applied at once, with a backup and undo. Deletes need confirmation. |
 | PDF source order | Published version, then SciX, then arXiv. |
 | Paywalled journal PDF | File the next available copy, mark it as not published, allow a later swap. |
 | Cite keys | `Author:YYYYa`, next free letter. Existing keys are never renamed. |
@@ -23,7 +23,7 @@ It is built for libraries created by BibDesk and keeps them readable by BibDesk.
 | Summaries | In `Summary`, under fixed headings, written on demand. A skill says when it makes sense. |
 | Citation graph | In a local database, not in the `.bib` file. |
 | Problems in old entries | Reported, then fixed in approved, undoable batches. |
-| Client | Claude Code, over stdio. No remote server. |
+| Client | Any agent that speaks MCP over stdio. No remote server. |
 | Distribution | Public GitHub repo, MIT license. |
 
 ## The library file
@@ -90,8 +90,8 @@ again since.
   copied from the PDF, or was written from a paper that prints none.
 - `Summary` holds five parts, one per line: Question, Method, Findings, Caveats, Useful for.
   `Summary-Source` records whether it was based on the PDF or only the abstract, and the date.
-- bibctl only stores them. Claude writes them, following `skills/bibctl-summaries`. Valency is a
-  connector in Claude, so the skill uses it and bibctl does not.
+- bibctl only stores them. The agent writes them, following `skills/bibctl-summaries`. Valency is
+  an MCP server connected to the agent, so the skill uses it and bibctl does not.
 - Neither is overwritten unless asked. Summaries are searchable, and both are left out of exports.
 - Other sources of summaries were tried on 2026-12-25 with papers from a real astronomy library.
   alphaXiv had a report for 1 of 14, and Semantic Scholar a one-sentence summary for 25 of 300, at

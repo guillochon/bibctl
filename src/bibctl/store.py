@@ -227,7 +227,11 @@ class Store:
 
     def _recover(self, current: bytes) -> None:
         """Settle an operation that a crash left half done."""
-        for op in self.operations():
+        for path in sorted(self.history.glob("*.json"), reverse=True):
+            data = path.read_bytes()  # large, so only parsed if it may be unfinished
+            if b'"status": "pending"' not in data:
+                continue
+            op = json.loads(data)
             if op["status"] != "pending":
                 continue
             if sha(current) == op["after_sha"]:
@@ -305,21 +309,19 @@ class Store:
 
     # History
 
-    def operations(self) -> list[dict]:
-        """All recorded operations, newest first."""
-        paths = sorted(self.history.glob("*.json"), reverse=True)
-        return [json.loads(p.read_text(encoding="utf-8")) for p in paths]
+    def operations(self) -> Iterator[dict]:
+        """Recorded operations, newest first, read as they are needed."""
+        for p in sorted(self.history.glob("*.json"), reverse=True):
+            yield json.loads(p.read_text(encoding="utf-8"))
 
     def undo(self, op_id: str | None = None) -> dict:
         with file_lock(self.dir / "lock"):
             current = self.cfg.bib.read_bytes()
             self._recover(current)
-            done = [op for op in self.operations() if op["status"] == "done"]
-            if op_id:
-                done = [op for op in done if op["id"] == op_id]
-            if not done:
+            op = next((op for op in self.operations()
+                       if op["status"] == "done" and op_id in (None, "", op["id"])), None)  # fmt: skip
+            if not op:
                 raise BibctlError("nothing to undo" + (f" with id {op_id}" if op_id else ""))
-            op = done[0]
             backup = self.history / f"{op['id']}.bib.gz"
             if sha(current) == op["after_sha"] and backup.is_file():
                 restored = gzip.decompress(backup.read_bytes())

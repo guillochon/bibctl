@@ -9,13 +9,15 @@ import time
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 from urllib.parse import quote, unquote, urlparse
-
-import httpx
 
 from . import BibctlError, __version__, tex
 from .bibfile import MONTHS, Document, balanced
 from .library import ARXIV, BIBCODE, Paper, clean_doi
+
+if TYPE_CHECKING:
+    import httpx
 
 SCIX = "https://api.adsabs.harvard.edu/v1"
 TOKEN_VARS = ("SCIX_API_TOKEN", "ADS_API_TOKEN", "ADS_DEV_KEY", "ADS_TOKEN")
@@ -108,6 +110,9 @@ def _month(n) -> str:
 
 class Sources:
     def __init__(self, client: httpx.Client | None = None, token: str | None = None):
+        global httpx
+        import httpx  # slow to load, and most commands never go online
+
         self.http = client or httpx.Client(
             follow_redirects=True, timeout=httpx.Timeout(60, connect=15),
             headers={"User-Agent": f"bibctl/{__version__}"},

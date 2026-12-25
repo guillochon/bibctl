@@ -93,3 +93,12 @@ def test_identifiers_come_from_any_field():
               " Url = {http://dx.doi.org/10.1088/ABC}}")  # fmt: skip
     assert identifiers(e) == {"doi": "10.1088/abc", "arxiv": "1502.05792", "bibcode": "2015ApJ...806..164P"}
     assert clean_doi("doi:10.1000/a(b)c.") == "10.1000/a(b)c"
+
+
+def test_deep_braces_and_repeated_parsing():
+    deep = "{" * 12 + "x" + "}" * 12
+    text = f"@misc{{A:1, title = {deep}, note = {{ok}}}}\n@misc{{B:1, title = {{b}}}}\n"
+    a, b = Document.parse(text), Document.parse(text)
+    assert a.entries()[0].raw_value("title") == deep and a.entries()[0].get("note") == "ok"
+    a.entries()[1].set("title", "changed")  # must not leak into another copy
+    assert b.entries()[1].get("title") == "b" and b.text() == text

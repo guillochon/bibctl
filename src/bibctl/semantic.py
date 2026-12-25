@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import json
+import os
 import re
 import sqlite3
 import threading
+import time
 from collections.abc import Callable
+from pathlib import Path
 
 from .index import Index
 
@@ -16,6 +21,44 @@ CATCH_UP = 500  # passages worth embedding on the CPU during a search
 _REFERENCES = re.compile(r"^\s*(?:\d+\.?\s*)?(REFERENCES|References|BIBLIOGRAPHY|Bibliography)\s*$", re.M)
 #: What each model family wants in front of a question.
 QUERY_PREFIX = {"bge": "Represent this sentence for searching relevant passages: "}
+
+
+class OnnxEncoder:
+    """The same model for one question at a time, without the seconds PyTorch takes to load.
+
+    Models that don't publish an ONNX version, or pool in an unusual way, raise an error here
+    and are run by sentence-transformers instead.
+    """
+
+    FILES = ("onnx/model.onnx", "tokenizer.json", "1_Pooling/config.json", "sentence_bert_config.json")
+
+    def __init__(self, name: str, download: bool = False):
+        import onnxruntime
+        from huggingface_hub import hf_hub_download
+        from tokenizers import Tokenizer
+
+        model, tokenizer, pooling, config = (
+            Path(hf_hub_download(name, f, local_files_only=not download)) for f in self.FILES)  # fmt: skip
+        modes = {k for k, v in json.loads(pooling.read_text("utf-8")).items() if k.startswith("pooling_mode_") and v is True}
+        if modes not in ({"pooling_mode_cls_token"}, {"pooling_mode_mean_tokens"}):
+            raise ValueError(f"unsupported pooling: {modes}")
+        self.mean = modes == {"pooling_mode_mean_tokens"}
+        config = json.loads(config.read_text("utf-8"))
+        self.tokenizer = Tokenizer.from_file(str(tokenizer))
+        self.tokenizer.no_padding()
+        self.tokenizer.enable_truncation(config["max_seq_length"])
+        self.session = onnxruntime.InferenceSession(str(model), providers=["CPUExecutionProvider"])
+        self.inputs = {i.name for i in self.session.get_inputs()}
+
+    def encode(self, text: str):
+        import numpy as np
+
+        enc = self.tokenizer.encode(text)
+        given = {"input_ids": enc.ids, "attention_mask": enc.attention_mask, "token_type_ids": enc.type_ids}
+        out = self.session.run(None, {k: np.array([v], dtype=np.int64) for k, v in given.items()
+                                      if k in self.inputs})[0][0]  # fmt: skip
+        vector = out.mean(axis=0) if self.mean else out[0]
+        return vector / np.linalg.norm(vector)
 
 
 def split_text(text: str) -> list[str]:
@@ -48,6 +91,7 @@ class Semantic:
         self.name = model
         self._models: dict[str, object] = {}
         self._matrix = None
+        self._encoder = None
         self._lock = threading.Lock()
 
     @staticmethod
@@ -66,6 +110,17 @@ class Semantic:
                 model.half()  # twice as fast, half the memory, same ranking
             self._models[device] = model
         return self._models[device]
+
+    def _encode(self, text: str):
+        """The vector of a question."""
+        if self._encoder is None:
+            try:
+                self._encoder = OnnxEncoder(self.name)
+            except Exception:  # not downloaded, or not offered for this model
+                self._encoder = False
+        if self._encoder:
+            return self._encoder.encode(text)
+        return self._model("cpu").encode(text, normalize_embeddings=True)
 
     def unavailable(self, db: sqlite3.Connection) -> str | None:
         if not self.installed():
@@ -103,6 +158,8 @@ class Semantic:
         import numpy as np
         import torch
 
+        with contextlib.suppress(Exception):  # searches work without it, only more slowly
+            OnnxEncoder(self.name, download=True)
         with self.index.connect() as db:
             self.index.sync_papers(db)
             row = db.execute("SELECT value FROM meta WHERE name='model'").fetchone()
@@ -125,6 +182,8 @@ class Semantic:
                     "INSERT INTO chunks(file_id, uid, page, text, vector) VALUES(?,?,?,?,?)",
                     [(*t[:4], v.astype(np.float16).tobytes())
                      for t, v in zip(batch, vectors, strict=True)])  # fmt: skip
+                # Row numbers can be used again, so a count alone would not show every change.
+                db.execute("INSERT OR REPLACE INTO meta VALUES('chunks_rev', ?)", (str(time.time_ns()),))
                 db.commit()
                 done += len(batch)
                 if progress:
@@ -147,15 +206,34 @@ class Semantic:
         return None
 
     def _load(self, db: sqlite3.Connection):
+        """Ids, file ids, paper keys and vectors of all passages, by way of a file that loads fast."""
         import numpy as np
 
-        stamp = db.execute("SELECT count(*), max(id) FROM chunks").fetchone()
-        if self._matrix is None or self._matrix[0] != stamp:
-            rows = db.execute("SELECT id, vector FROM chunks ORDER BY id").fetchall()
-            ids = np.array([r[0] for r in rows])
-            m = np.frombuffer(b"".join(r[1] for r in rows), dtype=np.float16)
-            self._matrix = (stamp, ids, m.reshape(len(rows), -1).astype(np.float32))
-        return self._matrix[1], self._matrix[2]
+        rev = db.execute("SELECT value FROM meta WHERE name='chunks_rev'").fetchone()
+        stamp = [*db.execute("SELECT count(*), max(id) FROM chunks").fetchone(), rev and rev[0], self.name]
+        if self._matrix is not None and self._matrix[0] == stamp:
+            return self._matrix[1:]
+        path = self.index.path.with_name("vectors.npz")
+        parts = None
+        with contextlib.suppress(Exception), np.load(path, allow_pickle=False) as z:
+            if json.loads(str(z["stamp"])) == stamp:
+                parts = [z[n] for n in ("ids", "files", "uids", "vectors")]
+        if parts is None:
+            rows = db.execute("SELECT id, file_id, uid, vector FROM chunks ORDER BY id").fetchall()
+            m = np.frombuffer(b"".join(r[3] for r in rows), dtype=np.float16).reshape(len(rows), -1)
+            parts = [np.array([r[0] for r in rows], dtype=np.int64),
+                     np.array([r[1] or 0 for r in rows], dtype=np.int64),
+                     np.array([r[2] or "" for r in rows], dtype=str), m]  # fmt: skip
+            tmp = path.with_name(f"vectors.{os.getpid()}.tmp")
+            with contextlib.suppress(OSError):  # only a copy: another process may be reading it
+                with open(tmp, "wb") as fh:
+                    np.savez(fh, stamp=json.dumps(stamp), ids=parts[0], files=parts[1],
+                             uids=parts[2], vectors=m)  # fmt: skip
+                os.replace(tmp, path)
+            with contextlib.suppress(OSError):
+                tmp.unlink()
+        self._matrix = (stamp, *parts[:3], parts[3].astype(np.float32))
+        return self._matrix[1:]
 
     def search(self, db: sqlite3.Connection, query: str, allowed: set[str], limit: int = 100) -> dict:
         """The best passage of each paper: {uid: (page, file name, text)}, best first."""
@@ -163,22 +241,20 @@ class Semantic:
 
         prefix = next((v for k, v in QUERY_PREFIX.items() if k in self.name.lower()), "")
         with self._lock:
-            ids, matrix = self._load(db)
+            ids, files, uids, matrix = self._load(db)
             if not len(ids):
                 return {}
-            vector = self._model("cpu").encode(prefix + query, normalize_embeddings=True)
+            vector = self._encode(prefix + query)
         order = np.argsort(-(matrix @ vector.astype(np.float32)))[:20000]
         links: dict[int, list[str]] = {}
         for uid, fid in db.execute("SELECT uid, file_id FROM links"):
             links.setdefault(fid, []).append(uid)
-        where = {r[0]: r[1:] for r in db.execute("SELECT id, file_id, uid FROM chunks")}
         out: dict[str, int] = {}
         for i in order:
-            cid = int(ids[i])
-            fid, uid = where[cid]
-            for u in [uid] if uid else links.get(fid, []):
+            uid = str(uids[i])
+            for u in [uid] if uid else links.get(int(files[i]), []):
                 if u in allowed and u not in out:
-                    out[u] = cid
+                    out[u] = int(ids[i])
             if len(out) >= limit:
                 break
         found = {}

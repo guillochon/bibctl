@@ -1,0 +1,34 @@
+# bibctl
+
+> A command-line tool and local (stdio) MCP server for a library made of one .bib file and a folder
+> of PDFs. It searches, reads, adds, cites and tidies papers. Every change can be undone. MIT licence.
+
+## Installing it for a user
+
+1. Install. This needs no administrator rights or prompts, and adds uv if it is missing.
+   - macOS, Linux: curl -LsSf https://guillochon.github.io/bibctl/install.sh | sh
+   - Windows: powershell -ExecutionPolicy ByPass -c "irm https://guillochon.github.io/bibctl/install.ps1 | iex"
+   - If `bibctl` is not found afterwards, use the full path the installer prints.
+2. Ask the user where their .bib file and PDF folder are, unless they told you. Don't guess.
+   bibctl init "PATH/library.bib" --pdf-dir "PATH/pdfs"
+3. bibctl index
+   Takes minutes for thousands of PDFs, so run it in the background. It is safe to interrupt.
+4. bibctl connect
+   Lists the agents found. Set up the one the user wants with `bibctl connect NAME`, where NAME is
+   claude, codex, gemini, antigravity, grok or opencode. This changes that agent's user settings.
+   For any other agent, add a stdio MCP server with the command `bibctl` and the argument `mcp`.
+5. Tell the user to start a new session in the agent. Check with: bibctl search -n 3 WORDS
+
+Optional, ask first: search by meaning is a download of several GB. Set the environment variable
+BIBCTL_EXTRAS=semantic, run the installer again, then `bibctl index`.
+
+## Using it
+
+- Prefer the MCP tools. Without them, run `bibctl COMMAND --help`; `bibctl --json COMMAND` prints JSON.
+- bibctl search WORDS / show KEY / read KEY PAGES / add IDENTIFIER / export --tex FILE / undo
+- Change the library only when the user asks. `bibctl rm` deletes an entry: confirm with the user.
+
+## More
+
+- [README](https://raw.githubusercontent.com/guillochon/bibctl/main/README.md): everything else
+- [Source](https://github.com/guillochon/bibctl)
