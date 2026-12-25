@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>bibctl: your .bib library, open to your agents</title>
-<meta name="description" content="A command-line tool and MCP server for one .bib file and a folder of PDFs. Works with Claude Code, Codex, Gemini CLI, Antigravity, Grok, OpenCode and other MCP agents.">
+<title>bibctl: manage a .bib library from a terminal or an AI agent</title>
+<meta name="description" content="bibctl is a command-line tool and an MCP server for managing a library of papers that is stored as one .bib file and a folder of PDFs.">
 <link rel="canonical" href="https://guillochon.github.io/bibctl/">
 <link rel="alternate" type="text/plain" href="llms.txt" title="Instructions for agents">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text x='1' y='25' font-family='monospace' font-weight='700' font-size='27' fill='%23a3195b'>@b</text></svg>">
@@ -49,9 +49,10 @@ footer a { margin-right: 18px; }
 <body>
 <main>
 <p class="name">bibctl</p>
-<h1>Give your agents the papers you already have</h1>
-<p class="lead">bibctl is a command-line tool and MCP server for one <code>.bib</code> file and a folder of PDFs. Any agent that supports MCP can search, read, add and cite from it.</p>
+<h1>Manage your .bib library from a terminal or an AI agent</h1>
+<p class="lead">bibctl is a command-line tool and an MCP server for a library of papers that is stored as one <code>.bib</code> file and a folder of PDFs. You can connect it to Claude Code, Codex, Gemini CLI, Antigravity, Grok, OpenCode, or any other agent that supports MCP.</p>
 
+<h2>Installation</h2>
 <section aria-label="Install">
 <div class="cmd" data-os="unix"><header><span>macOS and Linux</span><button type="button">Copy</button></header>
 <pre>curl -LsSf https://guillochon.github.io/bibctl/install.sh | sh</pre></div>
@@ -59,20 +60,29 @@ footer a { margin-right: 18px; }
 <pre>powershell -ExecutionPolicy ByPass -c "irm https://guillochon.github.io/bibctl/install.ps1 | iex"</pre></div>
 </section>
 
-<h2>Or have your agent do it</h2>
-<p>Paste this into any agent that can run commands.</p>
+<h2>Installation by an agent</h2>
+<p>If you would like an agent to install bibctl for you, paste this prompt into any agent that can run commands on your computer.</p>
 <div class="cmd"><header><span>Prompt</span><button type="button">Copy</button></header>
-<pre>Install bibctl for me and connect it to yourself, following https://guillochon.github.io/bibctl/llms.txt. Ask me where my .bib file and PDFs are.</pre></div>
+<pre>Please install bibctl and connect it to yourself. The instructions are at https://guillochon.github.io/bibctl/llms.txt. Ask me where my .bib file and my PDFs are.</pre></div>
 
-<h2>Then point it at your library</h2>
+<h2>Setup</h2>
+<p>After installing, tell bibctl where your library is and build the search index.</p>
 <div class="cmd"><header><span>Terminal</span><button type="button">Copy</button></header>
 <pre>bibctl init path/to/library.bib --pdf-dir path/to/pdfs
-bibctl index
-bibctl connect</pre></div>
-<p><code>bibctl connect</code> lists the agents on your computer. Name one to set it up: <code>claude</code>, <code>codex</code>, <code>gemini</code>, <code>antigravity</code>, <code>grok</code> or <code>opencode</code>. For any other, add a local MCP server that runs <code>bibctl mcp</code>.</p>
+bibctl index</pre></div>
+<p>Then run <code>bibctl connect</code> to list the agents that are installed on your computer, and run it again with the name of the agent that you want to connect, for example <code>bibctl connect codex</code>. For an agent that is not listed, add a local MCP server that runs <code>bibctl mcp</code>.</p>
 
-<h2>It edits only what you ask it to</h2>
-<p>The rest of the file stays as it was, byte for byte. Here an agent has added two fields:</p>
+<h2>Features</h2>
+<ul>
+<li>Search titles, abstracts, notes and the full text of your PDFs, including scanned papers.</li>
+<li>Add a paper from a DOI, an arXiv ID, a bibcode, a URL or a PDF.</li>
+<li>See which papers in your library cite each other.</li>
+<li>Check the citations in a <code>.tex</code> file, and export a <code>.bib</code> file for a manuscript.</li>
+<li>Undo any change, including changes to PDFs.</li>
+</ul>
+
+<h2>Changes to your .bib file</h2>
+<p>When you change a field, bibctl rewrites only that field and leaves the rest of the file exactly as it was. In this example, an agent has added an abstract, and the other fields are unchanged.</p>
 <pre class="entry">@article{<b>Harris:2020a</b>,
     <mark><i>Abstract</i> = {Array programming provides a powerful, compact and …},</mark>
     <mark><i>Abstract-Source</i> = {copied from the PDF},</mark>
@@ -81,15 +91,9 @@ bibctl connect</pre></div>
     <i>Title</i> = {Array programming with NumPy},
     <i>Year</i> = {2020},
     <i>Bdsk-File-1</i> = {…}}</pre>
-<ul>
-<li>Search titles, abstracts, notes and the text inside PDFs, scans included.</li>
-<li>Add a paper from a DOI, arXiv ID, bibcode, URL or PDF.</li>
-<li>See which papers in your library cite each other.</li>
-<li>Undo any change, PDFs included.</li>
-</ul>
-<p class="note">Made for BibDesk libraries. Metadata comes from SciX (ADS), Crossref and arXiv, so it suits astronomy and physics best.</p>
+<p class="note">bibctl was written for libraries that were created with BibDesk. Metadata comes from SciX (formerly ADS), Crossref and arXiv, so coverage is best for astronomy and physics.</p>
 </main>
-<footer><a href="https://github.com/guillochon/bibctl">Source and full guide</a><a href="llms.txt">For agents</a>MIT licence</footer>
+<footer><a href="https://github.com/guillochon/bibctl">Source code and documentation</a><a href="llms.txt">Instructions for agents</a>MIT license</footer>
 <script>
 if (/Win/.test(navigator.platform)) {
   const w = document.querySelector('[data-os=windows]'); w.parentNode.prepend(w);

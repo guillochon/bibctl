@@ -1,7 +1,7 @@
 # bibctl
 
 > A command-line tool and local (stdio) MCP server for a library made of one .bib file and a folder
-> of PDFs. It searches, reads, adds, cites and tidies papers. Every change can be undone. MIT licence.
+> of PDFs. It searches, reads, adds, cites and tidies papers. Every change can be undone. MIT license.
 
 ## Installing it for a user
 

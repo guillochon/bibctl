@@ -1,42 +1,54 @@
 # bibctl
 
-A command-line tool and MCP server for a library made of one `.bib` file and a folder of PDFs.
-It lets AI agents search, read, add, cite and tidy your papers, and does the same from a terminal.
-It works with Claude Code, Codex, Gemini CLI, Antigravity, Grok, OpenCode and any other agent that
-supports [MCP](https://modelcontextprotocol.io).
+bibctl is a command-line tool and an [MCP](https://modelcontextprotocol.io) server for managing a
+library of papers that is stored as one `.bib` file and a folder of PDFs. You can use it from a
+terminal, or connect it to an AI agent, which can then search, read, add and cite the papers in your
+library. The `bibctl connect` command sets up Claude Code, Codex, Gemini CLI, Antigravity, Grok and
+OpenCode, and you can add bibctl by hand to any other agent that supports MCP.
 
-It is built for libraries created by [BibDesk](https://bibdesk.sourceforge.io/): it reads
-BibDesk's PDF links and groups, and rewrites only the fields you change. Everything else in the
-file stays as it was, byte for byte. Metadata comes from [SciX](https://scixplorer.org) (ADS),
-Crossref and arXiv, so it suits astronomy and physics best.
+bibctl was written for libraries that were created with [BibDesk](https://bibdesk.sourceforge.io/).
+It reads the PDF links and groups that BibDesk stores in the file. When you change a field, bibctl
+rewrites only that field and leaves the rest of the file exactly as it was. Metadata for new papers
+comes from [SciX](https://scixplorer.org) (formerly ADS), Crossref and arXiv, so coverage is best for
+astronomy and physics.
 
-## Install
+## Installation
 
-macOS and Linux:
+On macOS or Linux, run:
 
 ```sh
 curl -LsSf https://guillochon.github.io/bibctl/install.sh | sh
 ```
 
-Windows:
+On Windows, run:
 
 ```powershell
 powershell -ExecutionPolicy ByPass -c "irm https://guillochon.github.io/bibctl/install.ps1 | iex"
 ```
 
-This installs [uv](https://docs.astral.sh/uv/) if you don't have it, then bibctl. Run it again to
-update; on Windows, first close any agent that is using bibctl. The scripts are
-[install.sh](docs/install.sh) and [install.ps1](docs/install.ps1).
+The script installs [uv](https://docs.astral.sh/uv/) if you do not already have it, and then uses uv to
+install bibctl. To update bibctl, run the same command again. On Windows, first close any agent that
+is using bibctl, because Windows does not replace a program while it is running. You can read the
+scripts before you run them: [install.sh](docs/install.sh) and [install.ps1](docs/install.ps1).
 
-Then point bibctl at your library, and build the search index:
+After installing, tell bibctl where your library is and build the search index. Indexing a library of a
+few thousand PDFs can take several minutes, or longer if many of them are scans.
 
 ```sh
 bibctl init path/to/library.bib --pdf-dir path/to/pdfs
 bibctl index
 ```
 
-**Search by meaning** is optional, because it is a large download (about 3.5 GB on Windows, with GPU
-support). To include it, set `BIBCTL_EXTRAS` to `semantic` when you install, then run `bibctl index`:
+If you have a SciX account, save your [API token](https://scixplorer.org/user/settings/token) in the
+`SCIX_API_TOKEN` environment variable or in the file `~/.config/scix/token`. Without a token, bibctl
+uses only Crossref and arXiv.
+
+### Semantic search
+
+By default, bibctl searches for the words that you type. It can also find passages that have a similar
+meaning but use different words. This requires PyTorch and a small language model that runs on your
+computer, and the download is about 3.5 GB on Windows. To include it, install bibctl with one of these
+commands and then run `bibctl index` again:
 
 ```sh
 curl -LsSf https://guillochon.github.io/bibctl/install.sh | BIBCTL_EXTRAS=semantic sh
@@ -46,15 +58,14 @@ curl -LsSf https://guillochon.github.io/bibctl/install.sh | BIBCTL_EXTRAS=semant
 $env:BIBCTL_EXTRAS = 'semantic'; irm https://guillochon.github.io/bibctl/install.ps1 | iex
 ```
 
-For SciX, put your [API token](https://scixplorer.org/user/settings/token) in the
-`SCIX_API_TOKEN` environment variable or in `~/.config/scix/token`. Without one, bibctl uses
-Crossref and arXiv.
+## Connecting an agent
 
-## Connect your agent
+Run `bibctl connect` to list the supported agents that are installed on your computer, and then name
+the ones that you want to connect:
 
 ```sh
-bibctl connect                  # lists the agents found on this computer
-bibctl connect claude codex     # sets up the ones you name
+bibctl connect
+bibctl connect claude codex
 ```
 
 | Agent | Name | Skill goes to |
@@ -66,21 +77,24 @@ bibctl connect claude codex     # sets up the ones you name
 | Grok | `grok` | `~/.agents/skills` |
 | OpenCode | `opencode` | `~/.agents/skills` |
 
-This runs the agent's own `mcp add` command for all your projects, and copies in a
-[skill](skills/bibctl-summaries/SKILL.md) for writing abstracts and summaries (leave it out with
-`--no-skill`). Start a new session in the agent afterwards.
+For each agent, bibctl runs the agent's own `mcp add` command, so that the server is available in all
+of your projects. It also installs a [skill](skills/bibctl-summaries/SKILL.md), which is a set of
+instructions that the agent follows when it writes abstracts and summaries. Use `--no-skill` if you do
+not want the skill. The agent will see bibctl the next time that you start a session.
 
-**Any other agent:** add a local (stdio) MCP server that runs `bibctl mcp`. Many use this form:
+To connect an agent that is not in the table, add a local (stdio) MCP server that runs the command
+`bibctl mcp`. Many agents accept a configuration like this one:
 
 ```json
 { "mcpServers": { "bibctl": { "command": "bibctl", "args": ["mcp"] } } }
 ```
 
-If the agent can't find `bibctl`, use the full path that `bibctl connect` prints. If it supports
-skills, `bibctl connect --skill FOLDER` copies the skill into its skills folder. Agents without MCP
-can run the commands below; `bibctl --json COMMAND` gives output that is easy to parse.
+If the agent cannot find `bibctl`, use the full path that `bibctl connect` prints. If the agent supports
+skills, `bibctl connect --skill FOLDER` copies the skill into a folder that you choose. An agent that
+does not support MCP can still run the commands in the next section, and `bibctl --json COMMAND` prints
+the results as JSON.
 
-## Use
+## Commands
 
 ```sh
 bibctl search fallback rate of stellar debris      # words, meaning, and text inside PDFs
@@ -100,52 +114,60 @@ bibctl history
 bibctl undo
 ```
 
-Run `bibctl COMMAND --help` for the options.
+Run `bibctl COMMAND --help` to see the options for a command.
 
-New papers get keys like `Harris:2020a`, and PDFs names like `Harris2020a-00.pdf`. PDFs are looked
-for at the publisher (open downloads only), then SciX, then arXiv.
+bibctl gives new papers keys like `Harris:2020a` and names their PDFs like `Harris2020a-00.pdf`. To find
+a PDF, it tries the publisher first (open-access copies only), then SciX, then arXiv.
 
 ## Abstracts and summaries
 
-Each entry can hold an `Abstract` and a separate structured `Summary` (question, method, findings,
-caveats, useful for), with `Abstract-Source` and `Summary-Source` fields saying where they came
-from, and which model wrote the summary. Your agent fills them in through the MCP tools, following
-the skill that `bibctl connect` installs.
+Each entry can have an `Abstract` field and a `Summary` field. The abstract is the one that the authors
+wrote. The summary is written by an agent after it reads the paper, and has five parts: the question,
+the method, the findings, the caveats, and what the paper is useful for. The `Abstract-Source` and
+`Summary-Source` fields record where each text came from.
 
-It takes missing abstracts from [Valency](https://valency.io) if that is connected to the agent too,
-otherwise from the PDF. It writes summaries from the PDF, when you ask for one, and says when one is
-worth offering. Neither text is included when you export a `.bib` for a manuscript.
+When you ask an agent to fill in a missing abstract, it looks the paper up in
+[Valency](https://valency.io) if you have connected Valency to the agent, and otherwise copies the
+abstract from the PDF. If the paper has no abstract, the agent writes a short one from the text of the
+paper, and the source field says so. An agent may suggest a summary, but it writes one only when you ask.
+Abstracts and summaries are left out when you export a `.bib` file for a manuscript.
 
 ## Citation graph
 
-`bibctl graph --update` fetches each paper's reference list from SciX, or from Crossref if SciX has
-none, and works out which papers in the library cite each other. Later runs only fetch what is
-new, and papers you add are linked at once. The graph is kept in `~/.bibctl`, not in the `.bib` file.
+`bibctl graph --update` downloads the reference list of each paper from SciX, or from Crossref if SciX
+does not have one, and finds which papers in your library cite each other. After the first run, it
+downloads only the lists that are missing. When you add a paper, bibctl also finds its links to the rest
+of the library. The graph is stored in `~/.bibctl` and not in the `.bib` file.
 
 ## Scanned papers
 
-PDFs without text are read with the OCR your system has: Windows OCR, Apple Vision, or Tesseract
-on Linux. [RapidOCR](https://github.com/RapidAI/RapidOCR) reads formulas better, but needs a GPU to
-be quick. To use it instead, set `BIBCTL_EXTRAS` to `rapidocr` (or `semantic,rapidocr`) and install
-again as above. Then:
+If a PDF contains no text, bibctl reads it with the OCR software that is part of your system: Windows
+OCR, Apple Vision, or Tesseract on Linux. [RapidOCR](https://github.com/RapidAI/RapidOCR) is better at
+reading formulas, but it is slow without a GPU. To use it, set `BIBCTL_EXTRAS` to `rapidocr` (or to
+`semantic,rapidocr`), run the installation command again, and then run:
 
 ```sh
 bibctl index --ocr rapidocr --redo-ocr
 ```
 
-## Safety
+## Backups and privacy
 
-- Every change is backed up first and can be undone, PDFs included.
-- Deleted and replaced PDFs move to `.bibctl-trash` in the PDF folder. bibctl never empties it.
-- Deleting an entry through an agent takes two calls, with your approval between them.
-- The index, backups and settings are in `~/.bibctl`. Your papers are not sent anywhere for
-  indexing. An agent, though, sends what it reads to its model's provider. Adding papers, fixing
-  them and building the citation graph send identifiers and titles to SciX, Crossref and arXiv.
-- The lock that keeps two edits apart works on one computer. If you also edit the file elsewhere,
-  bibctl notices a change made during its own edit and stops.
+- bibctl records every change so that you can undo it, including changes to PDFs. If you have changed
+  the same entry again since, undo the later change first.
+- When you delete or replace a PDF, bibctl moves the old file to the folder `.bibctl-trash` inside your
+  PDF folder. It never empties this folder.
+- When an agent deletes an entry, it first has to show you what would be deleted and ask for your
+  approval. The deletion then takes a second call.
+- The index, the backups and the settings are stored in `~/.bibctl` on your computer. bibctl does not
+  upload your papers. It sends identifiers and titles to SciX, Crossref and arXiv when you add papers,
+  fix entries or build the citation graph. If you use an agent, the text that it reads is sent to the
+  company that runs its model.
+- If two programs on the same computer use bibctl at once, a lock prevents them from editing the file at
+  the same time. The lock does not work across computers. If the file changes while bibctl is editing
+  it, bibctl stops without saving.
 
-BibDesk stores a macOS alias beside each PDF's relative path. bibctl writes only the path. That
-BibDesk opens such links has not been tested.
+BibDesk stores two references to each PDF: a relative path and a macOS alias. bibctl writes only the
+path. We have not tested whether BibDesk opens links that bibctl has written.
 
 ## Development
 
@@ -157,7 +179,7 @@ uv run pytest
 uv run ruff check
 ```
 
-The design is described in [docs/SPEC.md](docs/SPEC.md).
+[docs/SPEC.md](docs/SPEC.md) describes the design.
 
 ## License
 
