@@ -1,0 +1,64 @@
+[project]
+name = "bibctl"
+version = "0.1.0"
+description = "Command-line tool and MCP server for a BibDesk-style library: one .bib file and a folder of PDFs"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "James Guillochon" }]
+dependencies = [
+    "httpx>=0.28",
+    "mcp>=2.4,<3",
+    "pypdfium2>=5",
+    # The operating system's own OCR, for scanned PDFs. On Linux, Tesseract is used if present.
+    "winrt-Windows.Foundation>=3; sys_platform == 'win32'",
+    "winrt-Windows.Foundation.Collections>=3; sys_platform == 'win32'",
+    "winrt-Windows.Globalization>=3; sys_platform == 'win32'",
+    "winrt-Windows.Graphics.Imaging>=3; sys_platform == 'win32'",
+    "winrt-Windows.Media.Ocr>=3; sys_platform == 'win32'",
+    "winrt-Windows.Storage.Streams>=3; sys_platform == 'win32'",
+    "ocrmac>=1; sys_platform == 'darwin'",
+]
+
+[project.optional-dependencies]
+semantic = ["numpy>=2", "sentence-transformers>=5", "torch>=2.6"]
+
+# DirectML runs RapidOCR on any Windows GPU.
+rapidocr = [
+    "onnxruntime>=1.20; sys_platform != 'win32'",
+    "onnxruntime-directml>=1.20; sys_platform == 'win32'",
+    "rapidocr>=3.2",
+]
+
+[project.scripts]
+bibctl = "bibctl.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.9"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/bibctl"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["B", "E", "F", "I", "UP", "W"]
+ignore = ["B018", "E501"]
+
+# PyPI's Windows wheels of torch are CPU-only; the CUDA builds live on PyTorch's own index.
+[[tool.uv.index]]
+name = "pytorch-cuda"
+url = "https://download.pytorch.org/whl/cu132"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cuda", marker = "sys_platform == 'win32'" }]

@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.egg-info/
+dist/
+.pytest_cache/
+.ruff_cache/
+# Never commit a library, its PDFs or an index
+*.pdf
+*.bib
+*.sqlite*
+.env
