@@ -182,6 +182,7 @@ def _index(app, a) -> dict:
 
 
 def _tune(app, a) -> dict | list:
+    from .index import lower_priority
     from .tune import EPOCHS, Tuner
 
     tuner = Tuner(app.semantic, app.cfg)
@@ -195,6 +196,7 @@ def _tune(app, a) -> dict | list:
 
     def switch(name: str) -> str:
         name = tuner.use(name)
+        lower_priority()
         say("Preparing search by meaning with this model...")
         tuner.semantic.update(lambda d, t: say(f"{d}/{t} passages"))
         return name
