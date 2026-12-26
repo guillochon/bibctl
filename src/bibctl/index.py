@@ -11,6 +11,7 @@ import re
 import sqlite3
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 
@@ -86,13 +87,21 @@ def pdf_pages(source: Path | bytes, only: Iterable[int] | None = None) -> list[s
             doc.close()
 
 
+def has_text(pages: list[str]) -> bool:
+    """Whether a PDF's text is more than what SciX and others stamp on every page of a scan."""
+    lines = [[s for line in p.splitlines() if (s := line.strip())] for p in pages]
+    if len(pages) > 2:
+        count = Counter(s for page in lines for s in set(page))
+        lines = [[s for s in page if count[s] <= len(pages) / 2] for page in lines]
+    return sum(len(s) for page in lines for s in page) > 100 * max(1, len(pages)) ** 0.5
+
+
 def _extract(path: str) -> tuple[str, list[str], str]:
     try:
         pages = pdf_pages(Path(path))
     except Exception as e:  # damaged or encrypted files must not stop the run
         return ("unsupported" if "not a PDF" in str(e) else "error"), [], str(e)[:200]
-    chars = sum(len(p.strip()) for p in pages)
-    return ("ok" if chars > 100 * max(1, len(pages)) ** 0.5 else "no_text"), pages, ""
+    return ("ok" if has_text(pages) else "no_text"), pages, ""
 
 
 def _ocr(path: str, engine: str) -> tuple[str, list[str], str]:
@@ -130,16 +139,30 @@ class Index:
         finally:
             db.close()
 
+    @staticmethod
+    def _begin(db: sqlite3.Connection) -> None:
+        """Keep other processes from writing between what is read next and what is written."""
+        if not db.in_transaction:
+            db.execute("BEGIN IMMEDIATE")
+
     # Metadata
 
     def sync_papers(self, db: sqlite3.Connection) -> None:
         """Bring titles, notes and links up to date with the .bib file."""
-        current = self.lib.store.data_sha()
-        row = db.execute("SELECT value FROM meta WHERE name='bib_sha'").fetchone()
-        if row and row[0] == current:
+
+        def current() -> bool:
+            row = db.execute("SELECT value FROM meta WHERE name='bib_sha'").fetchone()
+            return bool(row) and row[0] == self.lib.store.data_sha()
+
+        if current():
+            return
+        self._begin(db)
+        if current():  # another process did it while this one waited
+            db.commit()
             return
         old = {r[1]: r for r in db.execute(
             "SELECT id, uid, title, authors, abstract, keywords, notes FROM papers")}  # fmt: skip
+        digest = self.lib.store.data_sha()  # before the papers: if the file changes now, this runs again
         papers = self.lib.papers()
         for uid, p in papers.items():
             who = "; ".join([*p.authors, p.year, p.journal, p.uid])
@@ -160,7 +183,7 @@ class Index:
             self._drop_paper(db, prev)
             db.execute("DELETE FROM chunks WHERE uid=?", (prev[1],))
         self._sync_links(db, papers)
-        db.execute("INSERT OR REPLACE INTO meta VALUES('bib_sha', ?)", (current,))
+        db.execute("INSERT OR REPLACE INTO meta VALUES('bib_sha', ?)", (digest,))
         db.commit()
 
     @staticmethod
@@ -193,6 +216,7 @@ class Index:
     def _store_file(self, db: sqlite3.Connection, path: str, size: int, mtime: int,
                     result: tuple, engine: str | None = None) -> None:  # fmt: skip
         status, pages, error = result
+        self._begin(db)
         row = db.execute("SELECT id FROM files WHERE path=?", (path,)).fetchone()
         if row:
             self._drop_file(db, row[0])
@@ -231,9 +255,20 @@ class Index:
                 db.commit()
                 if progress:
                     progress(done, len(todo), Path(path).name)
+            self._find_scans(db)
             read = self._read_scans(db, disk, chosen, redo_ocr, workers, progress) if chosen else 0
             self._sync_links(db, self.lib.papers())
         return {"indexed": done, "scans_read": read, **self.status()}
+
+    @staticmethod
+    def _find_scans(db: sqlite3.Connection) -> None:
+        """Mark scans that has_text() would not have let through, but earlier versions did."""
+        few = db.execute("SELECT f.id FROM files f JOIN pages g ON g.file_id=f.id WHERE f.status='ok'"
+                         " AND f.pages > 2 GROUP BY f.id HAVING sum(length(g.text)) < 200*f.pages").fetchall()  # fmt: skip
+        for (fid,) in few:
+            if not has_text([t for (t,) in db.execute("SELECT text FROM pages WHERE file_id=?", (fid,))]):
+                db.execute("UPDATE files SET status='no_text' WHERE id=?", (fid,))
+        db.commit()
 
     def _read_scans(self, db, disk: dict, engine: str, redo: bool, workers: int, progress) -> int:
         rows = db.execute(

@@ -1,10 +1,12 @@
 import sys
+import threading
 
 import pytest
 from conftest import make_pdf
 
 from bibctl import BibctlError, ocr
-from bibctl.index import parse_pages
+from bibctl.app import App
+from bibctl.index import _extract, parse_pages
 from bibctl.search import fts_query
 
 
@@ -117,3 +119,52 @@ def test_meaning_search(indexed):
     assert keys(r)[0] == "Curie:2010a"
     indexed.lib.edit("Twin:1999a#2", {"abstract": "Baking sourdough bread at home"})
     assert keys(indexed.search("recipes for loaves", mode="meaning"))[0] == "Twin:1999a#2"
+
+
+STAMP = "1993ARA&A..31..345R"
+
+
+def test_a_stamp_on_every_page_is_not_the_text_of_a_scan(app, folder):
+    path = folder / "BibDesk" / "Newton2001b-00.pdf"
+    path.write_bytes(make_pdf(*[STAMP] * 40))
+    assert _extract(str(path))[0] == "no_text"
+    path.write_bytes(make_pdf(*[f"{STAMP}\nPage {n} says something new about falling apples" for n in range(40)]))
+    assert _extract(str(path))[0] == "ok"
+
+
+def test_scans_taken_for_text_earlier_are_found_again(app, folder):
+    path = folder / "BibDesk" / "Newton2001b-00.pdf"
+    path.write_bytes(make_pdf(*[STAMP] * 40))
+    app.index.update(workers=1, engine="off")
+    with app.index.connect() as db:  # as earlier versions left it
+        db.execute("UPDATE files SET status='ok' WHERE pages=40")
+    assert app.index.update(workers=1, engine="off")["scans_without_text"] >= 1
+    with app.index.connect() as db:
+        assert db.execute("SELECT status, ocr FROM files WHERE pages=40").fetchall() == [("no_text", None)]
+
+
+def test_two_processes_can_index_new_papers_at_once(app, folder, monkeypatch):
+    app.index.status()
+    app.lib.edit("Newton:2001b", {"title": "Rising Pears"})
+    other = App(str(folder / "library.bib"))
+    failed = []
+
+    def sync():
+        try:
+            other.index.status()
+        except Exception as e:
+            failed.append(e)
+
+    thread, papers = threading.Thread(target=sync), app.lib.papers
+
+    def meanwhile():
+        if not thread.ident:  # the other one starts when this one has read the old state
+            thread.start()
+            thread.join(0.5)
+        return papers()
+
+    monkeypatch.setattr(app.lib, "papers", meanwhile)
+    assert app.index.status()["papers"] == 4
+    thread.join()
+    assert not failed
+    assert keys(app.search("pears", mode="keyword")) == ["Newton:2001b"]

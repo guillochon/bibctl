@@ -80,7 +80,8 @@ again since.
   below-normal CPU priority.
 - PDFs with no text layer are read with OCR: Windows OCR, Apple Vision, or Tesseract on Linux,
   whichever the system has. RapidOCR can be installed as an extra. It reads formulas better but
-  needs a GPU to be quick. Text from OCR is labelled as such when it is read.
+  needs a GPU to be quick. Text from OCR is labelled as such when it is read. Text repeated on most
+  pages, such as the bibcode SciX stamps on its scans, does not count as a text layer.
 - The library may be on a slow network drive: searches must use only the local index, and
   must work when the drive is offline.
 - The converted library is kept in `library.pickle`, so that a command need not parse the .bib file
