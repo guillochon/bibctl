@@ -109,6 +109,19 @@ again since.
   whichever the system has. RapidOCR can be installed as an extra. It reads formulas better but
   needs a GPU to be quick. Text from OCR is labelled as such when it is read. Text repeated on most
   pages, such as the bibcode SciX stamps on its scans, does not count as a text layer.
+- RapidOCR reads pages of several files together: other processes draw them, the GPU reads lines in
+  batches, and two operators added to the model let the GPU pick each character. RapidOCR alone passes
+  18,700 scores for each place in a line to the CPU. On an RTX 3080 with DirectML a page takes 0.07 to 0.19
+  seconds instead of 1.1.
+  - Batches and pages come in a few fixed sizes, each with its own session. With changing sizes DirectML is
+    several times slower, and it keeps memory for every size until the GPU is full.
+  - Only one thread uses the GPU at a time, because DirectML fails otherwise.
+  - The usual model reads Latin, Greek, Chinese and Japanese. If it is unsure about lines from the middle
+    of a file, the Arabic, Korean and Thai models are tried. If none reads them well, as with handwriting, the file
+    keeps the text it had.
+  - The Korean model leaves out Chinese characters. In Korean papers the usual model therefore reads each
+    line too, and its reading is used for lines without Korean. Chinese words inside Korean lines are lost.
+  - Lines are not checked for being upside down, because upright lines were turned by mistake.
 - The library may be on a slow network drive: searches must use only the local index, and
   must work when the drive is offline.
 - The converted library is kept in `library.pickle`, so that a command need not parse the .bib file

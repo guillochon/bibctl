@@ -169,3 +169,96 @@ def test_two_processes_can_index_new_papers_at_once(app, folder, monkeypatch):
     thread.join()
     assert not failed
     assert keys(app.search("pears", mode="keyword")) == ["Newton:2001b"]
+
+
+def test_reading_order_of_other_scripts():
+    # A Japanese page: notes above, and columns that run from right to left.
+    boxes = [(10, 100, 30, 900, "左の行"), (50, 100, 70, 500, "右の上"), (51, 520, 71, 900, "右の下"),
+             (50, 10, 65, 80, "注一"), (10, 10, 25, 80, "注二")]  # fmt: skip
+    assert ocr.arrange(boxes, "usual").split() == ["右の上", "右の下", "左の行", "注一", "注二"]
+    # Arabic comes as it stands on the page, with numbers from left to right.
+    assert ocr.right_to_left("(193) ةنس يف") == "في سنة (193)"
+    assert ocr.right_to_left("1) C. P. et B.") == "1) C. P. et B."
+    words = [(10, 0, 40, 10, "ةنس"), (50, 1, 90, 11, "يف"), (10, 20, 90, 30, "هللا")]
+    assert ocr.arrange(words, "arabic").splitlines() == ["في  سنة", "الله"]
+
+
+def test_lines_of_korean_papers():
+    from bibctl.rapid import korean_or_usual
+
+    korean, chinese = ("진()나라 조정", 0.87), ("十月二十九日，小流星如雨.", 0.98)
+    assert korean_or_usual(korean, ("(晉)，", 0.91)) == korean
+    assert korean_or_usual(("+.", 0.76), chinese) == chinese
+    assert korean_or_usual(("the l6th century", 0.97), ("the 16th century", 1.0))[0] == "the 16th century"
+
+
+def test_middle_pages_are_drawn_first():
+    from bibctl.rapid import page_order
+
+    assert page_order(3) == [0, 1, 2]
+    assert page_order(100)[:5] == [30, 50, 60, 70, 0] and sorted(page_order(100)) == list(range(100))
+    assert all(sorted(page_order(n)) == list(range(n)) for n in range(12))
+
+
+def test_a_model_can_pick_the_best_characters():
+    np = pytest.importorskip("numpy")
+    onnxruntime = pytest.importorskip("onnxruntime")
+    from bibctl.rapid import with_best
+
+    # The smallest model there is: "y" is a copy of "x", which has three dimensions.
+    def data(field, value):
+        value = value.encode() if isinstance(value, str) else value
+        return bytes([field << 3 | 2, len(value)]) + value
+
+    shape = data(2, b"".join(data(1, data(2, n)) for n in "abc"))
+    port = lambda name: data(1, name) + data(2, data(1, b"\x08\x01" + shape))  # noqa: E731
+    graph = data(1, data(1, "x") + data(2, "y") + data(4, "Identity")) + data(2, "g")
+    given = np.random.default_rng(0).random((2, 5, 7), np.float32)
+    for version in (13, 18):
+        raw = b"\x08\x08" + data(7, graph + data(11, port("x")) + data(12, port("y"))) + data(8, bytes([0x10, version]))
+        model = with_best(raw, "y", axis_as_input=version == 18)
+        session = onnxruntime.InferenceSession(model, providers=["CPUExecutionProvider"])
+        best, score = session.run(["best", "score"], {"x": given})
+        assert (best == given.argmax(2)).all() and (score == given.max(2)).all()
+
+
+def test_pages_of_several_files_are_read_together(tmp_path):
+    pdfium = pytest.importorskip("pypdfium2")
+    pytest.importorskip("cv2")
+    np = pytest.importorskip("numpy")
+    from bibctl import rapid
+
+    sources = {}
+    for name, pages in {"long": 21, "short": 1, "manuscript": 9, "blank": 2}.items():
+        doc = pdfium.PdfDocument.new()
+        for n in range(pages):
+            doc.new_page(200 + 100 * n, 3000)  # the width tells the pages apart
+        doc.save(tmp_path / f"{name}.pdf")
+        sources[name] = str(tmp_path / f"{name}.pdf")
+    (tmp_path / "damaged.pdf").write_bytes(b"%PDF-1.4 nothing")
+    sources["damaged"] = str(tmp_path / "damaged.pdf")
+
+    class Fake(rapid.Reader):
+        def __init__(self):
+            self.prepare = lambda picture: picture
+            self.pages = type("Pages", (), {"run": staticmethod(lambda outputs, given: [given])})
+
+        def lines(self, picture, found):
+            return [(0, 0, 9, 9)], [np.zeros((48, picture.shape[1], 3), np.uint8)]
+
+        def language(self, lines):
+            return "usual"
+
+        def recogniser(self, name):
+            return type("R", (), {"read": staticmethod(lambda lines: [(str(p.shape[1]), 0.9) for p in lines])})
+
+    out = dict(Fake().read(sources, workers=2))
+    assert set(out) == set(sources) and isinstance(out["damaged"], Exception)
+    widths = [int(t) for t in out["long"]]
+    assert len(widths) == 21 and widths == sorted(widths) and widths[0] < widths[-1]
+    assert [len(out[n]) for n in ("short", "manuscript", "blank")] == [1, 9, 2]
+
+    reader = Fake()
+    reader.language = lambda lines: None
+    out = dict(reader.read(sources, workers=2))
+    assert all(isinstance(result, Exception) for result in out.values()) and len(out) == 5

@@ -177,7 +177,9 @@ of the library. The graph is stored in `~/.bibctl` and not in the `.bib` file.
 
 If a PDF contains no text, bibctl reads it with the OCR software that is part of your system: Windows
 OCR, Apple Vision, or Tesseract on Linux. [RapidOCR](https://github.com/RapidAI/RapidOCR) is better at
-reading formulas, but it is slow without a GPU. To use it, set `BIBCTL_EXTRAS` to `rapidocr` (or to
+reading formulas, and it also reads printed Chinese, Japanese, Korean, Arabic, Persian and Thai. It picks
+the language by itself, and downloads the Arabic, Korean and Thai models (8 to 14 MB each) when a scan
+needs them. It is slow without a GPU. To use it, set `BIBCTL_EXTRAS` to `rapidocr` (or to
 `semantic,rapidocr`), run the installation command again, and then run:
 
 ```sh

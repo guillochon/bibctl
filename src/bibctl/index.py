@@ -108,9 +108,16 @@ def _ocr(path: str, engine: str) -> tuple[str, list[str], str]:
     """Text of a scan. Its status becomes 'ocr', or stays 'no_text' if nothing was read."""
     try:
         with _pdfium_lock:
-            pages = [clean_text(p) for p in ocr.ocr_pdf(Path(path).read_bytes(), engine)]
+            pages = ocr.ocr_pdf(Path(path).read_bytes(), engine)
     except Exception as e:
-        return "no_text", [], f"OCR failed: {e}"[:200]
+        return _scan(e)
+    return _scan(pages)
+
+
+def _scan(pages: list[str] | Exception) -> tuple[str, list[str], str]:
+    if isinstance(pages, Exception):
+        return "no_text", [], f"OCR failed: {pages}"[:200]
+    pages = [clean_text(p) for p in pages]
     # Rejoin words split at line ends, which OCR leaves as they were printed.
     pages = [re.sub(r"(?<=[a-z])[-¬]\n(?=[a-z])", "", p) for p in pages]
     return ("ocr" if sum(len(p.strip()) for p in pages) > 100 else "no_text"), pages, ""
@@ -278,7 +285,12 @@ class Index:
         scans = {path: (size, mtime) for path, size, mtime in rows if path in disk}
         jobs = {path: (disk[path].path, engine) for path in scans}
         done = 0
-        for path, result in self._run_all(_ocr, jobs, ocr.parallel(engine, workers)):
+        if engine == "rapidocr" and jobs:  # it reads pages of several files at once
+            read = ocr.rapid_reader().read({path: str(file) for path, (file, _) in jobs.items()}, workers)
+            results = ((path, _scan(pages)) for path, pages in read)
+        else:
+            results = self._run_all(_ocr, jobs, workers)
+        for path, result in results:
             done += 1
             if result[1] or not redo:  # keep earlier text if a second engine fails
                 self._store_file(db, path, *scans[path], result, engine)

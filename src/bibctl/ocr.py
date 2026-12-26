@@ -8,6 +8,7 @@ without a GPU.
 from __future__ import annotations
 
 import importlib.util
+import re
 import shutil
 import subprocess
 import sys
@@ -75,11 +76,6 @@ def suggestion(used: set[str], unread: int) -> str | None:
             f"needs a GPU to be quick. To try it, {INSTALL_RAPIDOCR}")  # fmt: skip
 
 
-def parallel(engine: str, workers: int) -> int:
-    """RapidOCR uses the whole GPU or CPU by itself; the others handle one page per process."""
-    return 1 if engine == "rapidocr" else workers
-
-
 def reading_order(boxes: list[tuple[float, float, float, float, str]]) -> str:
     """Join text boxes (x0, y0, x1, y1, text), reading a two-column page column by column."""
     if not boxes:
@@ -104,6 +100,62 @@ def reading_order(boxes: list[tuple[float, float, float, float, str]]) -> str:
             out.append(b[4])
     flush()
     return "\n".join(out)
+
+
+def right_to_left(text: str) -> str:
+    """A line as it is typed, from its letters as they stand on the page from left to right."""
+    arabic = sum("\u0600" <= c <= "\u06ff" or "\ufb50" <= c <= "\ufeff" for c in text)
+    if arabic * 2 < sum(c.isalpha() for c in text):
+        return text  # a line in Latin letters
+    text = text[::-1].translate(str.maketrans("()[]{}<>«»", ")(][}{><»«"))
+    return re.sub(r"[0-9A-Za-z٠-٩۰-۹]+(?:[.,/:٫٬][0-9A-Za-z٠-٩۰-۹]+)*", lambda m: m[0][::-1], text)
+
+
+def rows(boxes: list[tuple], backwards: bool = False) -> str:
+    """Join text boxes row by row."""
+    out: list[list[tuple]] = []
+    for b in sorted(boxes, key=lambda b: b[1] + b[3]):
+        if out and (b[1] + b[3]) / 2 < out[-1][0][3] - (out[-1][0][3] - out[-1][0][1]) * 0.35:
+            out[-1].append(b)
+        else:
+            out.append([b])
+    return "\n".join("  ".join(b[4] for b in sorted(r, key=lambda b: b[0], reverse=backwards)) for r in out)
+
+
+def vertical_order(boxes: list[tuple]) -> str:
+    """Join lines that run from top to bottom, from the right one to the left one.
+
+    Notes above or below the main lines come after them.
+    """
+    longest = max(b[3] - b[1] for b in boxes)
+    main = [b for b in boxes if b[3] - b[1] > longest * 0.6]
+    top, bottom = min(b[1] for b in main), max(b[3] for b in main)
+    groups: tuple[list, list, list] = ([], [], [])
+    for b in boxes:
+        middle = (b[1] + b[3]) / 2
+        groups[0 if top <= middle <= bottom else 1 if middle < top else 2].append(b)
+    out = []
+    for group in groups:
+        columns: list[list[tuple]] = []
+        for b in sorted(group, key=lambda b: -(b[0] + b[2])):
+            if columns and (b[0] + b[2]) / 2 > columns[-1][0][0] + (columns[-1][0][2] - columns[-1][0][0]) * 0.35:
+                columns[-1].append(b)
+            else:
+                columns.append([b])
+        out += [b[4] for column in columns for b in sorted(column, key=lambda b: b[1])]
+    return "\n".join(out)
+
+
+def arrange(boxes: list[tuple], language: str) -> str:
+    """The text of a page from its boxes (x0, y0, x1, y1, text), in the order in which it is read."""
+    if language == "arabic":
+        return rows([(*b[:4], right_to_left(b[4])) for b in boxes], backwards=True)
+    if language == "thai":
+        return rows(boxes)
+    tall = sum(len(b[4]) for b in boxes if b[3] - b[1] > 1.5 * (b[2] - b[0]))
+    if tall * 2 > sum(len(b[4]) for b in boxes) and any("\u3040" <= c <= "\u9fff" for b in boxes for c in b[4]):
+        return vertical_order(boxes)
+    return reading_order(boxes)
 
 
 def _windows(bitmap) -> str:
@@ -140,33 +192,26 @@ def _tesseract(bitmap) -> str:
     return done.stdout.decode("utf-8", "replace")
 
 
-def _rapidocr(bitmap) -> str:
+def rapid_reader():
+    """The RapidOCR reader, which takes a moment to load."""
     global _rapid
     if _rapid is None:
-        import onnxruntime
-        from rapidocr import RapidOCR
+        from .rapid import Reader
 
-        gpu = onnxruntime.get_available_providers()
-        _rapid = RapidOCR(params={
-            "Global.log_level": "warning",
-            "EngineConfig.onnxruntime.use_dml": "DmlExecutionProvider" in gpu,
-            "EngineConfig.onnxruntime.use_cuda": "CUDAExecutionProvider" in gpu,
-        })  # fmt: skip
-    result = _rapid(bitmap.to_numpy()[:, :, :3])
-    if result.boxes is None:
-        return ""
-    return reading_order([
-        (min(p[0] for p in box), min(p[1] for p in box), max(p[0] for p in box),
-         max(p[1] for p in box), text)
-        for box, text in zip(result.boxes.tolist(), result.txts, strict=True)
-    ])  # fmt: skip
+        _rapid = Reader()
+    return _rapid
 
 
 def ocr_pdf(data: bytes, engine: str) -> list[str]:
     """Recognised text of every page."""
+    if engine == "rapidocr":
+        for _, result in rapid_reader().read({"": data}, workers=1):
+            if isinstance(result, Exception):
+                raise result
+            return result
     import pypdfium2 as pdfium
 
-    read = {"windows": _windows, "apple": _apple, "tesseract": _tesseract, "rapidocr": _rapidocr}[engine]
+    read = {"windows": _windows, "apple": _apple, "tesseract": _tesseract}[engine]
     doc = pdfium.PdfDocument(data)
     try:
         out = []
