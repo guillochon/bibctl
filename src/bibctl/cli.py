@@ -109,7 +109,7 @@ def _parser() -> argparse.ArgumentParser:
     c.add_argument("--redo-ocr", action="store_true", help="read scans again if another engine did them")
     c.add_argument("--workers", type=int, default=4)
     c = cmd("tune", "Fine-tune the model for search by meaning on this library")
-    c.add_argument("--start", metavar="MODEL", help="the model to start from (default: the one in use)")
+    c.add_argument("--start", metavar="MODEL", help="the model to start from (default: snowflake-arctic-embed-m-v1.5)")
     c.add_argument("--epochs", type=int, help="passes over the training papers")
     c.add_argument("--use", metavar="MODEL", help="only switch to this model, tuned or published")
     c.add_argument("--list", action="store_true", help="only list the tuned models")

@@ -72,8 +72,9 @@ Linux and macOS, it uses the GPU only if you also install PyTorch, as described 
 
 ### Tuning the search to your library
 
-bibctl can train the language model further on your own papers, so that it learns the vocabulary of your
-field. This requires PyTorch, which is a download of about 2.5 GB on Windows. PyTorch also makes indexing
+bibctl can train a larger language model further on your own papers, so that it learns the vocabulary of
+your field. It starts from Snowflake's `arctic-embed-m-v1.5`, or from the model that you name with
+`--start`. This requires PyTorch, which is a download of about 2.5 GB on Windows. PyTorch also makes indexing
 several times faster on an NVIDIA GPU. To include it, set `BIBCTL_EXTRAS` to `semantic,tune`, run the
 installation command again, and then run:
 
@@ -82,7 +83,7 @@ bibctl tune
 ```
 
 Tuning needs at least 300 papers that have both an abstract and a readable PDF, and in practice a GPU with
-about 6 GB of free memory. bibctl keeps some of your papers out of the training and uses them to compare
+about 4 GB of free memory. bibctl keeps some of your papers out of the training and uses them to compare
 the new model with the current one. It keeps the new model only if it is clearly better, and asks before
 it switches to it. After a switch, it embeds all passages again. To go back, run
 `bibctl tune --use BAAI/bge-small-en-v1.5`.

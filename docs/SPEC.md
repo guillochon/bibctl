@@ -79,18 +79,26 @@ again since.
   average as the embedding. If PyTorch is installed, bibctl indexes with it instead, through its own
   small BERT module. Passages per second on an RTX 3080 with bge-small: PyTorch 519, ONNX Runtime
   with DirectML 149, and 26 on the CPU. The vectors are the same.
+- The vectors are kept in half precision in memory and widened a few at a time during a search. With 768
+  numbers for each of 273,000 passages, that takes 420 MB instead of 840 and adds 0.4 seconds.
 - `tune` trains a BERT model further on the library. Pairs are a sentence of an abstract, or a title,
-  and one of the three passages of that paper most similar to it; other papers in the batch are the
-  wrong answers. Passages that repeat the abstract are left out.
+  and one of the three passages of that paper most similar to it. The wrong answers are the other
+  passages in the batch, and for each question two similar passages from other papers. Passages that
+  repeat the abstract are left out.
+  - Each batch is worked out a few texts at a time, so that the default model fits in about 4 GB.
   - The papers used for the comparison are picked by a hash of the cite key, so a later tuning never
     trains on them.
   - A model is kept only if the 95% interval of its gain in mean reciprocal rank is above zero.
   - The new weights are written into copies of the published files, which needs no export software.
     The result is checked before it is kept.
-  - On a real library, trained on 1894 papers and compared on 331 others, the right paper came first
-    for 74% of questions instead of 70%, and in the top 5 for 91% instead of 88%. It took under 3
-    minutes on an RTX 3080. A second pass over the papers added almost nothing. These percentages
-    can't be compared with the table above, which used other papers.
+  - Tuning starts from snowflake-arctic-embed-m-v1.5, the best of 15 published models on one real
+    library, three of them from NASA. Tuned on 1895 papers and compared on 332 others, it put the
+    right paper first for 80% of questions, and a tuned bge-small did for 74%. In the top 5 it was 94%
+    and 91%. It took 12 minutes on an RTX 3080. These percentages can't be compared with the table
+    above, which used other papers.
+  - Bigger batches, a second pass, a higher learning rate and more wrong answers made no clear
+    difference.
+  - bge-small stays the default for indexing, because it is about three times as fast without a GPU.
 - Results merge both rankings, and give cite key, title, page and a snippet.
 - Indexing is incremental by file size and modification time, can be resumed, and runs at
   below-normal CPU priority.

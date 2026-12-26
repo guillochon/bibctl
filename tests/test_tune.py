@@ -21,7 +21,7 @@ def test_roles_are_fixed_and_mostly_training():
 
 
 def test_batches_never_hold_a_paper_twice():
-    pairs = [(i % 60, f"q{i}", [0]) for i in range(600)]
+    pairs = [(i % 60, f"q{i}", [0], []) for i in range(600)]
     batches = tune._batches(pairs, random.Random(0))
     assert all(len({p[0] for p in b}) == len(b) for b in batches)
     used = [p[1] for b in batches for p in b]
@@ -132,3 +132,46 @@ def test_our_bert_matches_the_published_model_and_saves_changes(tmp_path):
     model.save(tmp_path / "bge-x-tuned", places)
     for saved in (OnnxEncoder(str(tmp_path / "bge-x-tuned")), Bert(str(tmp_path / "bge-x-tuned"), "cpu")):
         assert (saved.encode_many(texts) * changed).sum(1).min() > 0.9999
+
+
+def test_wrong_answers_come_from_other_papers(app, monkeypatch):
+    np = pytest.importorskip("numpy")
+    rng = np.random.default_rng(0)
+
+    def paper(uid, title):
+        v = rng.standard_normal((4, 8)).astype(np.float16)
+        return tune.Item(uid, title, ["a question"], [f"{uid} {n}" for n in range(4)], [x.tobytes() for x in v])
+
+    items = [paper("A:1", "Tides"), paper("A:2", "TIDES."), *(paper(f"B:{n}", f"Title {n}") for n in range(5))]
+
+    class Encoder:
+        def encode_many(self, texts):
+            return rng.standard_normal((len(texts), 8)).astype(np.float32)
+
+    monkeypatch.setattr(app.semantic, "_large", Encoder)
+    pairs = tune.Tuner(app.semantic, app.cfg).pairs(items)
+    assert len(pairs) == 7
+    for i, _, own, near in pairs:
+        assert len(own) == 3
+        assert i not in {o for o, _ in near}
+        assert i > 1 or not {0, 1} & {o for o, _ in near}
+
+
+def test_training_in_pieces_gives_the_same_gradients():
+    torch = pytest.importorskip("torch")
+
+    class Model:
+        device = "cpu"
+        w = torch.randn(6, 5, dtype=torch.float64, requires_grad=True)
+
+        def vectors(self, texts):
+            x = torch.tensor([[float(ord(c)) for c in t] for t in texts], dtype=torch.float64)
+            return torch.nn.functional.normalize(torch.dropout(x / 100, 0.0, True) @ self.w, dim=1)
+
+    model, asks, answers = Model(), ["abcdef"[i:] + "abcdef"[:i] for i in range(4)], []
+    answers = [a[::-1] for a in asks] * 5
+    tune._backward(model, asks, answers)
+    pieces, model.w.grad = model.w.grad.clone(), None
+    sims = tune.SCALE * model.vectors(asks) @ model.vectors(answers).T
+    torch.nn.functional.cross_entropy(sims, torch.arange(4)).backward()
+    assert torch.allclose(pieces, model.w.grad)

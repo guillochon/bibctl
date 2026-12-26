@@ -22,7 +22,10 @@ OVERLAP = 200
 CATCH_UP = 500  # passages worth embedding on the CPU during a search
 _REFERENCES = re.compile(r"^\s*(?:\d+\.?\s*)?(REFERENCES|References|BIBLIOGRAPHY|Bibliography)\s*$", re.M)
 #: What each model family wants in front of a question.
-QUERY_PREFIX = {"bge": "Represent this sentence for searching relevant passages: "}
+QUERY_PREFIX = {
+    "bge": "Represent this sentence for searching relevant passages: ",
+    "arctic-embed-m-v1.5": "Represent this sentence for searching relevant passages: ",
+}
 
 
 def downloaded(name: str, files: tuple[str, ...]) -> list[Path] | None:
@@ -288,7 +291,7 @@ class Semantic:
                 os.replace(tmp, path)
             with contextlib.suppress(OSError):
                 tmp.unlink()
-        self._matrix = (stamp, *parts[:3], parts[3].astype(np.float32))
+        self._matrix = (stamp, *parts)
         return self._matrix[1:]
 
     def search(self, db: sqlite3.Connection, query: str, allowed: set[str], limit: int = 100) -> dict:
@@ -301,7 +304,9 @@ class Semantic:
             if not len(ids):
                 return {}
             vector = self._small().encode(prefix + query)
-        order = np.argsort(-(matrix @ vector.astype(np.float32)))[:20000]
+        # The vectors stay in half precision, which halves the memory, and are widened a few at a time.
+        sims = np.concatenate([matrix[i : i + 8192].astype(np.float32) @ vector for i in range(0, len(matrix), 8192)])
+        order = np.argsort(-sims)[:20000]
         links: dict[int, list[str]] = {}
         for uid, fid in db.execute("SELECT uid, file_id FROM links"):
             links.setdefault(fid, []).append(uid)

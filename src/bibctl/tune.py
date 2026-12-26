@@ -26,7 +26,12 @@ from .semantic import QUERY_PREFIX, OnnxEncoder, Semantic
 INFO = "bibctl.json"
 MIN_PAPERS = 300
 MAX_PASSAGES = 150  # of one paper, so that books don't take over
-BATCH = 32  # needs about 6 GB on a GPU
+START = "Snowflake/snowflake-arctic-embed-m-v1.5"  # the best of those compared, tuned or not
+BATCH = 32
+PIECE = 8  # texts at once; with START, this needs about 4 GB on a GPU
+TOKENS = 384  # of a passage
+WRONG = 2  # similar passages from other papers, for each question
+NEAR = slice(1, 40)  # which of the most similar papers they come from
 EPOCHS = 1  # a second pass gains almost nothing
 RATE = 2e-5
 SCALE = 50.0  # cosine similarities are multiplied by this before the softmax
@@ -142,8 +147,7 @@ class Tuner:
         """Train a model, compare it with the one in use, and keep it if it is better."""
         if not (self.semantic.installed() and importlib.util.find_spec("torch")):
             raise BibctlError("the 'semantic' and 'tune' extras are not both installed")
-        known = info(self.cfg.model)
-        start = start or (known["start"] if known else self.cfg.model)
+        start = start or START
         with self.semantic.index.connect() as db:
             if why := self.semantic.unavailable(db):
                 raise BibctlError(why)
@@ -205,24 +209,33 @@ class Tuner:
         return [{"name": p.name, "in_use": str(p) == self.cfg.model, "start": i.get("start"),
                  "before": i.get("before"), "after": i.get("after")} for p, i in found]  # fmt: skip
 
-    def pairs(self, items: list[Item], model) -> list[tuple[int, str, list[int]]]:
-        """(paper, question, its paper's most similar passages) for each sentence and title."""
+    def pairs(self, items: list[Item]) -> list[tuple[int, str, list[int], list[tuple[int, int]]]]:
+        """(paper, question, its own passages that fit best, the closest passages of other papers).
+
+        The model in use finds them, with the vectors that are in the index.
+        """
         import numpy as np
 
-        pre = prefix(model.name)
         asks = [(i, a) for i, it in enumerate(items)
                 for a in ([*it.asks, it.title] if len(it.title) > 15 else it.asks)]  # fmt: skip
-        asked = model.encode_many([pre + a for _, a in asks])
-        known: dict[int, object] = {}
+        pre = prefix(self.semantic.name)
+        asked = self.semantic._large().encode_many([pre + a for _, a in asks])
+        every = np.frombuffer(b"".join(v for it in items for v in it.vectors), np.float16)
+        every = every.reshape(-1, asked.shape[1]).astype(np.float32)
+        starts = np.cumsum([0, *(len(it.passages) for it in items)])
+        owner = np.repeat(np.arange(len(items)), np.diff(starts))
+        titles = [re.sub(r"\W", "", it.title.lower()) for it in items]
         out = []
-        for (i, ask), v in zip(asks, asked, strict=True):
-            if i not in known:
-                it = items[i]
-                known[i] = (
-                    np.frombuffer(b"".join(it.vectors), np.float16).reshape(len(it.passages), -1).astype(np.float32)
-                    if self.semantic.name == model.name  # the index holds these vectors already
-                    else model.encode_many(it.passages))  # fmt: skip
-            out.append((i, ask, np.argsort(-(known[i] @ v))[:3].tolist()))
+        for first in range(0, len(asks), 64):
+            for (i, ask), sims in zip(asks[first : first + 64], asked[first : first + 64] @ every.T, strict=True):
+                own = np.argsort(-sims[starts[i] : starts[i + 1]])[:3].tolist()
+                top = np.argpartition(-sims, min(200, len(sims) - 1))[:200]
+                close: dict[int, int] = {}
+                for t in top[np.argsort(-sims[top])]:
+                    o = int(owner[t])
+                    if titles[o] != titles[i]:  # nor another copy of the same paper
+                        close.setdefault(o, int(t - starts[o]))
+                out.append((i, ask, own, list(close.items())[NEAR]))
         return out
 
     def train(self, model, items: list[Item], epochs: int, seed: int = 0,
@@ -230,10 +243,10 @@ class Tuner:
         """Train the model on these papers."""
         import torch
 
-        device, pre = model.device, prefix(model.name)
+        pre = prefix(model.name)
         torch.manual_seed(seed)
         rng = random.Random(seed)
-        pairs = self.pairs(items, model)
+        pairs = self.pairs(items)
         plans = [_batches(pairs, rng) for _ in range(epochs)]
         total = sum(map(len, plans))
         weights = [w.requires_grad_() for w in model.w.values()]
@@ -241,32 +254,65 @@ class Tuner:
         warm = max(1, total // 10)
         schedule = torch.optim.lr_scheduler.LambdaLR(
             optimizer, lambda n: min((n + 1) / warm, max(0.0, (total - n) / max(1, total - warm))))
-        scaler = torch.amp.GradScaler("cuda", enabled=device == "cuda")
 
-        step = 0
+        def passage(i: int, n: int, ask: str = "") -> str:
+            # Passages are indexed with their title in front, but the title must not be the only clue.
+            it = items[i]
+            titled = ask != it.title and rng.random() < 0.5
+            return f"{it.title}\n{it.passages[n]}" if titled else it.passages[n]
+
+        limit = model.tokenizer.truncation["max_length"]
+        model.tokenizer.enable_truncation(min(limit, TOKENS))
+        model.training, step = True, 0
         for plan in plans:
-            model.training = True
             for batch in plan:
-                asks, answers = [], []
-                for i, ask, near in batch:
-                    it, passage = items[i], items[i].passages[rng.choice(near)]
-                    asks.append(pre + ask)
-                    # Passages are indexed with their title in front, but the title must not be the only clue.
-                    answers.append(f"{it.title}\n{passage}" if ask != it.title and rng.random() < 0.5 else passage)
-                with torch.autocast("cuda", dtype=torch.float16, enabled=device == "cuda"):
-                    a, b = model.vectors(asks), model.vectors(answers)
-                loss = torch.nn.functional.cross_entropy(SCALE * a @ b.T, torch.arange(len(a), device=device))
-                optimizer.zero_grad()
-                scaler.scale(loss).backward()
-                scaler.unscale_(optimizer)
+                asks = [pre + ask for _, ask, _, _ in batch]
+                answers = [passage(i, rng.choice(own), ask) for i, ask, own, _ in batch]
+                answers += [passage(*p) for *_, near in batch for p in rng.sample(near, min(WRONG, len(near)))]
+                _backward(model, asks, answers)
                 torch.nn.utils.clip_grad_norm_(weights, 1.0)
-                scaler.step(optimizer)
-                scaler.update()
+                optimizer.step()
+                optimizer.zero_grad()
                 schedule.step()
                 step += 1
                 if progress:
                     progress(step, total)
         model.training = False
+        model.tokenizer.enable_truncation(limit)
+
+
+def _backward(model, asks: list[str], answers: list[str]) -> None:
+    """Work out the gradients of one batch a few texts at a time, so that it fits on most GPUs.
+
+    All vectors are made once without gradients, to see which way each should move. Then they are
+    made again, piece by piece with the same dropout, and moved that way.
+    """
+    import torch
+
+    cuda = model.device == "cuda"
+    half = torch.autocast("cuda", dtype=torch.bfloat16, enabled=cuda and torch.cuda.is_bf16_supported())
+    pieces = [t[i : i + PIECE] for t in (asks, answers) for i in range(0, len(t), PIECE)]
+    states, made = [], []
+    with torch.no_grad(), half:
+        for p in pieces:
+            states.append((torch.get_rng_state(), torch.cuda.get_rng_state() if cuda else None))
+            made.append(model.vectors(p))
+    v = torch.cat(made).requires_grad_()
+    right = torch.arange(len(asks), device=v.device)
+    torch.nn.functional.cross_entropy(SCALE * v[: len(asks)] @ v[len(asks) :].T, right).backward()
+    after = (torch.get_rng_state(), torch.cuda.get_rng_state() if cuda else None)
+    done = 0
+    for p, (cpu, gpu) in zip(pieces, states, strict=True):
+        torch.set_rng_state(cpu)
+        if cuda:
+            torch.cuda.set_rng_state(gpu)
+        with half:
+            again = model.vectors(p)
+        (again * v.grad[done : done + len(p)]).sum().backward()
+        done += len(p)
+    torch.set_rng_state(after[0])
+    if cuda:
+        torch.cuda.set_rng_state(after[1])
 
 
 def _batches(pairs: list, rng: random.Random) -> list[list]:
