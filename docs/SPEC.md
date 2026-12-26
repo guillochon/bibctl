@@ -98,6 +98,9 @@ again since.
     above, which used other papers.
   - Bigger batches, a second pass, a higher learning rate and more wrong answers made no clear
     difference.
+  - Tuning helps with questions worded like an abstract. On 48 questions in everyday words about the
+    same papers, tuned and untuned arctic-embed-m-v1.5 both put the right paper first for 52%, and the
+    tuned bge-small for 44%. With so few questions, none of these differences is certain.
   - bge-small stays the default for indexing, because it is about three times as fast without a GPU.
 - Results merge both rankings, and give cite key, title, page and a snippet.
 - Indexing is incremental by file size and modification time, can be resumed, and runs at
