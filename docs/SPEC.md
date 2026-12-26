@@ -75,6 +75,22 @@ again since.
   | gte-modernbert-base | 59% | 80% | 0.12 |
 
   Speeds were measured on a GPU shared with other jobs, so they are rough.
+- ONNX Runtime runs the model, so a model must publish an ONNX version and use its first token or the
+  average as the embedding. If PyTorch is installed, bibctl indexes with it instead, through its own
+  small BERT module. Passages per second on an RTX 3080 with bge-small: PyTorch 519, ONNX Runtime
+  with DirectML 149, and 26 on the CPU. The vectors are the same.
+- `tune` trains a BERT model further on the library. Pairs are a sentence of an abstract, or a title,
+  and one of the three passages of that paper most similar to it; other papers in the batch are the
+  wrong answers. Passages that repeat the abstract are left out.
+  - The papers used for the comparison are picked by a hash of the cite key, so a later tuning never
+    trains on them.
+  - A model is kept only if the 95% interval of its gain in mean reciprocal rank is above zero.
+  - The new weights are written into copies of the published files, which needs no export software.
+    The result is checked before it is kept.
+  - On a real library, trained on 1894 papers and compared on 331 others, the right paper came first
+    for 74% of questions instead of 70%, and in the top 5 for 91% instead of 88%. It took under 3
+    minutes on an RTX 3080. A second pass over the papers added almost nothing. These percentages
+    can't be compared with the table above, which used other papers.
 - Results merge both rankings, and give cite key, title, page and a snippet.
 - Indexing is incremental by file size and modification time, can be resumed, and runs at
   below-normal CPU priority.
@@ -157,6 +173,7 @@ Both interfaces call the same core, so they behave the same way.
 | `history` | `history` | Recent operations |
 | `undo` | `undo` | Reverse an operation or batch |
 | `index` | `index_status` | Build or update the index; the tool only reports |
+| `tune` | none | Fine-tune the model for search by meaning |
 | `init` | none | Choose the library |
 | `mcp` | none | Run the MCP server |
 
@@ -172,7 +189,8 @@ preprint records whose paper has since been published.
 - Python 3.12 or later, managed with uv, using the official MCP Python SDK.
 - PDF text through pypdfium2, whose license is compatible with MIT. PyMuPDF is AGPL and
   is not used.
-- The embedding stack is an optional extra, so a basic install stays small.
+- Dependencies are kept few. Search by meaning is an optional extra without PyTorch, and PyTorch is
+  a second one, for tuning and faster indexing.
 - Settings, index, backups and history live in `~/.bibctl`, not in AppData: packaged Windows
   apps get a private copy of AppData, so the server and the command line would disagree. No personal
   paths, library data, PDFs or tokens in the repository; tests use a small made-up library.

@@ -108,6 +108,12 @@ def _parser() -> argparse.ArgumentParser:
     c.add_argument("--ocr", choices=["auto", "off", *ENGINES], help="how to read scans (default: the setting)")
     c.add_argument("--redo-ocr", action="store_true", help="read scans again if another engine did them")
     c.add_argument("--workers", type=int, default=4)
+    c = cmd("tune", "Fine-tune the model for search by meaning on this library")
+    c.add_argument("--start", metavar="MODEL", help="the model to start from (default: the one in use)")
+    c.add_argument("--epochs", type=int, help="passes over the training papers")
+    c.add_argument("--use", metavar="MODEL", help="only switch to this model, tuned or published")
+    c.add_argument("--list", action="store_true", help="only list the tuned models")
+    c.add_argument("-y", "--yes", action="store_true", help="switch to the new model without asking")
     c = cmd("connect", "Set bibctl up in coding agents, or list those it can")
     c.add_argument("agents", nargs="*", metavar="AGENT", help=", ".join(AGENTS))
     c.add_argument("--no-skill", action="store_true", help="add only the MCP server")
@@ -173,6 +179,35 @@ def _index(app, a) -> dict:
         app.semantic.update(lambda d, t: show(d, t, "passages"))
         out = {**out, **app.index.status()}
     return out
+
+
+def _tune(app, a) -> dict | list:
+    from .tune import EPOCHS, Tuner
+
+    tuner = Tuner(app.semantic, app.cfg)
+    if a.list:
+        return tuner.tuned()
+    say = lambda s: print(s, file=sys.stderr, flush=True)  # noqa: E731
+
+    def show(done: int, total: int) -> None:
+        if done == total or done % 50 == 0:
+            say(f"{done}/{total} steps")
+
+    def switch(name: str) -> str:
+        name = tuner.use(name)
+        say("Preparing search by meaning with this model...")
+        tuner.semantic.update(lambda d, t: say(f"{d}/{t} passages"))
+        return name
+
+    if a.use:
+        return {"model": switch(a.use)}
+    out = tuner.run(a.start, a.epochs or EPOCHS, show, say)
+    if not out["better"]:
+        return {**out, "kept": "the model in use, because the new one is not clearly better"}
+    print(_plain(out))
+    if a.yes or _ask("\nSwitch to the new model? All passages are then embedded again. [y/N] ") in ("y", "yes"):
+        return {"now_using": switch(Path(out["model"]).name)}
+    return {"to_switch_later": f"bibctl tune --use {Path(out['model']).name}"}
 
 
 def _progress(done: int, total: int) -> None:
@@ -298,6 +333,8 @@ def run(a: argparse.Namespace):
             return app.undo(a.id)
         case "index":
             return _index(app, a)
+        case "tune":
+            return _tune(app, a)
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -8,11 +8,13 @@ import json
 import os
 import re
 import sqlite3
+import sys
 import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
 
+from . import BibctlError
 from .index import Index
 
 CHUNK = 1200
@@ -24,7 +26,10 @@ QUERY_PREFIX = {"bge": "Represent this sentence for searching relevant passages:
 
 
 def downloaded(name: str, files: tuple[str, ...]) -> list[Path] | None:
-    """A model's files in Hugging Face's cache, or None if they are not all where they should be."""
+    """A model's files in its own folder or Hugging Face's cache, or None if any is missing."""
+    if Path(name).is_dir():
+        paths = [Path(name, f) for f in files]
+        return paths if all(p.is_file() for p in paths) else None
     env = os.environ.get
     home = env("HF_HOME") or os.path.join(env("XDG_CACHE_HOME") or "~/.cache", "huggingface")
     hub = env("HF_HUB_CACHE") or env("HUGGINGFACE_HUB_CACHE") or os.path.join(home, "hub")
@@ -37,45 +42,92 @@ def downloaded(name: str, files: tuple[str, ...]) -> list[Path] | None:
     return paths if all(p.is_file() for p in paths) else None
 
 
-class OnnxEncoder:
-    """The same model for one question at a time, without the seconds PyTorch takes to load.
+def model_files(name: str, files: tuple[str, ...]) -> list[Path]:
+    """A model's files, downloaded if they are not here yet."""
+    if paths := downloaded(name, files):
+        return paths
+    if Path(name).is_dir():
+        raise BibctlError(f"the model in {name} is incomplete")
+    from huggingface_hub import hf_hub_download  # half a second to load
+    from huggingface_hub.errors import EntryNotFoundError, LocalEntryNotFoundError
 
-    Models that don't publish an ONNX version, or pool in an unusual way, raise an error here
-    and are run by sentence-transformers instead.
-    """
+    try:
+        return [Path(hf_hub_download(name, f)) for f in files]
+    except LocalEntryNotFoundError:  # no network
+        raise
+    except EntryNotFoundError as e:
+        raise BibctlError(f"{name} can't be used: it doesn't publish all of {', '.join(files)}") from e
+
+
+def read_settings(name: str) -> tuple:
+    """A model's tokenizer, and whether it averages its output instead of taking the first token."""
+    from tokenizers import Tokenizer
+
+    tokens, pooling, config = model_files(name, OnnxEncoder.FILES[1:])
+    pooling = json.loads(pooling.read_text("utf-8"))
+    modes = {k for k, v in pooling.items() if k.startswith("pooling_mode_") and v is True}
+    if mode := pooling.get("pooling_mode"):  # as sentence-transformers 6 writes it
+        modes = {f"pooling_mode_{mode}_token" + "s" * (mode == "mean")}
+    if modes not in ({"pooling_mode_cls_token"}, {"pooling_mode_mean_tokens"}):
+        raise BibctlError(f"{name} can't be used: unsupported pooling {modes}")
+    limit = json.loads(config.read_text("utf-8")).get("max_seq_length")
+    if not limit:  # sentence-transformers 6 leaves it to the tokenizer's own settings
+        with contextlib.suppress(OSError, ValueError):
+            own = tokens.with_name("tokenizer_config.json").read_text("utf-8")
+            limit = json.loads(own).get("model_max_length")
+    tokenizer = Tokenizer.from_file(str(tokens))
+    tokenizer.no_padding()
+    tokenizer.enable_truncation(min(limit or 512, 8192))
+    return tokenizer, modes == {"pooling_mode_mean_tokens"}
+
+
+class OnnxEncoder:
+    """An embedding model run by ONNX Runtime, which loads in a moment."""
 
     FILES = ("onnx/model.onnx", "tokenizer.json", "1_Pooling/config.json", "sentence_bert_config.json")
 
-    def __init__(self, name: str, download: bool = False):
+    def __init__(self, name: str, gpu: bool = False):
         import onnxruntime
-        from tokenizers import Tokenizer
 
-        paths = None if download else downloaded(name, self.FILES)
-        if not paths:
-            from huggingface_hub import hf_hub_download  # half a second to load
-
-            paths = [Path(hf_hub_download(name, f, local_files_only=not download)) for f in self.FILES]
-        model, tokenizer, pooling, config = paths
-        modes = {k for k, v in json.loads(pooling.read_text("utf-8")).items() if k.startswith("pooling_mode_") and v is True}
-        if modes not in ({"pooling_mode_cls_token"}, {"pooling_mode_mean_tokens"}):
-            raise ValueError(f"unsupported pooling: {modes}")
-        self.mean = modes == {"pooling_mode_mean_tokens"}
-        config = json.loads(config.read_text("utf-8"))
-        self.tokenizer = Tokenizer.from_file(str(tokenizer))
-        self.tokenizer.no_padding()
-        self.tokenizer.enable_truncation(config["max_seq_length"])
-        self.session = onnxruntime.InferenceSession(str(model), providers=["CPUExecutionProvider"])
+        model = model_files(name, self.FILES)[0]
+        self.tokenizer, self.mean = read_settings(name)
+        options = onnxruntime.SessionOptions()
+        options.log_severity_level = 3
+        there = onnxruntime.get_available_providers()
+        providers = [p for p in ("CUDAExecutionProvider", "DmlExecutionProvider") if gpu and p in there]
+        if providers:
+            options.enable_mem_pattern = False  # DirectML can't use it
+        try:
+            self.session = onnxruntime.InferenceSession(str(model), options, providers=[*providers, "CPUExecutionProvider"])
+        except Exception:
+            if not providers:
+                raise
+            self.session = onnxruntime.InferenceSession(str(model), providers=["CPUExecutionProvider"])
         self.inputs = {i.name for i in self.session.get_inputs()}
 
-    def encode(self, text: str):
+    def encode_many(self, texts: list[str], batch: int = 32):
         import numpy as np
 
-        enc = self.tokenizer.encode(text)
-        given = {"input_ids": enc.ids, "attention_mask": enc.attention_mask, "token_type_ids": enc.type_ids}
-        out = self.session.run(None, {k: np.array([v], dtype=np.int64) for k, v in given.items()
-                                      if k in self.inputs})[0][0]  # fmt: skip
-        vector = out.mean(axis=0) if self.mean else out[0]
-        return vector / np.linalg.norm(vector)
+        encoded = self.tokenizer.encode_batch(texts)
+        order = sorted(range(len(texts)), key=lambda i: len(encoded[i].ids))
+        out = None
+        for i in range(0, len(order), batch):
+            part = order[i : i + batch]
+            ids = np.zeros((len(part), len(encoded[part[-1]].ids)), np.int64)
+            mask = np.zeros_like(ids)
+            for row, j in enumerate(part):
+                n = len(encoded[j].ids)
+                ids[row, :n], mask[row, :n] = encoded[j].ids, 1
+            given = {"input_ids": ids, "attention_mask": mask, "token_type_ids": np.zeros_like(ids)}
+            got = self.session.run(None, {k: v for k, v in given.items() if k in self.inputs})[0]
+            got = (got * mask[:, :, None]).sum(1) / mask.sum(1)[:, None] if self.mean else got[:, 0]
+            if out is None:
+                out = np.zeros((len(texts), got.shape[1]), np.float32)
+            out[part] = got / np.linalg.norm(got, axis=1, keepdims=True)
+        return out
+
+    def encode(self, text: str):
+        return self.encode_many([text])[0]
 
 
 def split_text(text: str) -> list[str]:
@@ -106,38 +158,29 @@ class Semantic:
     def __init__(self, index: Index, model: str):
         self.index = index
         self.name = model
-        self._models: dict[str, object] = {}
         self._matrix = None
         self._encoder = None
         self._lock = threading.Lock()
 
     @staticmethod
     def installed() -> bool:
-        return all(importlib.util.find_spec(m) for m in ("numpy", "torch", "sentence_transformers"))
+        return all(importlib.util.find_spec(m) for m in ("numpy", "onnxruntime", "tokenizers"))
 
-    def _model(self, device: str):
-        if device not in self._models:
-            from sentence_transformers import SentenceTransformer
-
-            try:  # the cached copy, so that searching needs no network
-                model = SentenceTransformer(self.name, device=device, local_files_only=True)
-            except Exception:
-                model = SentenceTransformer(self.name, device=device)
-            if device == "cuda":
-                model.half()  # twice as fast, half the memory, same ranking
-            self._models[device] = model
-        return self._models[device]
-
-    def _encode(self, text: str):
-        """The vector of a question."""
+    def _small(self) -> OnnxEncoder:
+        """The model on the CPU, for questions and small additions."""
         if self._encoder is None:
-            try:
-                self._encoder = OnnxEncoder(self.name)
-            except Exception:  # not downloaded, or not offered for this model
-                self._encoder = False
-        if self._encoder:
-            return self._encoder.encode(text)
-        return self._model("cpu").encode(text, normalize_embeddings=True)
+            self._encoder = OnnxEncoder(self.name)
+        return self._encoder
+
+    def _large(self):
+        """The fastest way there is to run the model over many passages."""
+        if importlib.util.find_spec("torch"):
+            with contextlib.suppress(Exception):  # not a BERT model, or PyTorch doesn't work here
+                from . import bert
+
+                if (device := bert.device()) != "cpu":
+                    return bert.Bert(self.name, device)
+        return OnnxEncoder(self.name, gpu=True)
 
     def unavailable(self, db: sqlite3.Connection) -> str | None:
         if not self.installed():
@@ -173,10 +216,8 @@ class Semantic:
     def update(self, progress: Callable[[int, int], None] | None = None) -> int:
         """Embed everything new. Uses the GPU if there is one. Safe to interrupt."""
         import numpy as np
-        import torch
 
-        with contextlib.suppress(Exception):  # searches work without it, only more slowly
-            OnnxEncoder(self.name, download=True)
+        small = self._small()  # before the old passages go, in case the model can't be had
         with self.index.connect() as db:
             self.index.sync_papers(db)
             row = db.execute("SELECT value FROM meta WHERE name='model'").fetchone()
@@ -187,14 +228,11 @@ class Semantic:
             todo = self._plan(db)
             if not todo:
                 return 0
-            cuda = torch.cuda.is_available()
-            device = "cuda" if cuda else "mps" if torch.backends.mps.is_available() else "cpu"
             # A small addition is not worth starting the GPU for.
-            model = self._model("cpu" if len(todo) < 200 else device)
+            model = small if len(todo) < 200 else self._large()
             done = 0
             for batch in _whole_files(todo, 4096):
-                vectors = model.encode([f"{t[4]}\n{t[3]}" for t in batch], batch_size=64,
-                                       normalize_embeddings=True, show_progress_bar=False)  # fmt: skip
+                vectors = model.encode_many([f"{t[4]}\n{t[3]}" for t in batch])
                 db.executemany(
                     "INSERT INTO chunks(file_id, uid, page, text, vector) VALUES(?,?,?,?,?)",
                     [(*t[:4], v.astype(np.float16).tobytes())
@@ -205,9 +243,10 @@ class Semantic:
                 done += len(batch)
                 if progress:
                     progress(done, len(todo))
-            if device == "cuda" and "cuda" in self._models:
-                del self._models["cuda"], model
-                torch.cuda.empty_cache()
+            if model is not small:
+                del model
+                if torch := sys.modules.get("torch"):
+                    torch.cuda.empty_cache()
         return done
 
     # Searching
@@ -261,7 +300,7 @@ class Semantic:
             ids, files, uids, matrix = self._load(db)
             if not len(ids):
                 return {}
-            vector = self._encode(prefix + query)
+            vector = self._small().encode(prefix + query)
         order = np.argsort(-(matrix @ vector.astype(np.float32)))[:20000]
         links: dict[int, list[str]] = {}
         for uid, fid in db.execute("SELECT uid, file_id FROM links"):

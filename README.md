@@ -54,9 +54,9 @@ uses only Crossref and arXiv.
 ### Semantic search
 
 By default, bibctl searches for the words that you type. It can also find passages that have a similar
-meaning but use different words. This requires PyTorch and a small language model that runs on your
-computer, and the download is about 3.5 GB on Windows. To include it, install bibctl with one of these
-commands and then run `bibctl index` again:
+meaning but use different words. This uses a small language model that runs on your computer. The model
+and the software for it take about 300 MB. To include it, install bibctl with one of these commands and
+then run `bibctl index` again:
 
 ```sh
 curl -LsSf https://guillochon.github.io/bibctl/install.sh | BIBCTL_EXTRAS=semantic sh
@@ -66,9 +66,30 @@ curl -LsSf https://guillochon.github.io/bibctl/install.sh | BIBCTL_EXTRAS=semant
 $env:BIBCTL_EXTRAS = 'semantic'; irm https://guillochon.github.io/bibctl/install.ps1 | iex
 ```
 
-These scripts choose the PyTorch build that suits your GPU. If you install `bibctl[semantic]` from PyPI
-yourself, set the environment variable `UV_TORCH_BACKEND` to `auto` first. Otherwise, on Windows you get
-a build that does not use the GPU.
+Searching needs no GPU. The first indexing of a large library is slow without one: about 26 passages
+per second on the computer we tested, and a paper has about 100. On Windows, bibctl uses any GPU. On
+Linux and macOS, it uses the GPU only if you also install PyTorch, as described below.
+
+### Tuning the search to your library
+
+bibctl can train the language model further on your own papers, so that it learns the vocabulary of your
+field. This requires PyTorch, which is a download of about 2.5 GB on Windows. PyTorch also makes indexing
+several times faster on an NVIDIA GPU. To include it, set `BIBCTL_EXTRAS` to `semantic,tune`, run the
+installation command again, and then run:
+
+```sh
+bibctl tune
+```
+
+Tuning needs at least 300 papers that have both an abstract and a readable PDF, and in practice a GPU with
+about 6 GB of free memory. bibctl keeps some of your papers out of the training and uses them to compare
+the new model with the current one. It keeps the new model only if it is clearly better, and asks before
+it switches to it. After a switch, it embeds all passages again. To go back, run
+`bibctl tune --use BAAI/bge-small-en-v1.5`.
+
+The installation scripts choose the PyTorch build that suits your GPU. If you install
+`bibctl[semantic,tune]` from PyPI yourself, set the environment variable `UV_TORCH_BACKEND` to `auto`
+first. Otherwise, on Windows you get a build that does not use the GPU.
 
 ## Connecting an agent
 
@@ -186,7 +207,7 @@ path. We have not tested whether BibDesk opens links that bibctl has written.
 ```sh
 git clone https://github.com/guillochon/bibctl
 cd bibctl
-uv sync --extra semantic
+uv sync --extra semantic --extra tune
 uv run pytest
 uv run ruff check
 ```

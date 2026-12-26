@@ -39,15 +39,14 @@ Repository = "https://github.com/guillochon/bibctl"
 Issues = "https://github.com/guillochon/bibctl/issues"
 
 [project.optional-dependencies]
-# ONNX Runtime answers searches without loading PyTorch, which only the indexing needs.
 semantic = [
     "numpy>=2",
     "onnxruntime>=1.20; sys_platform != 'win32'",
     "onnxruntime-directml>=1.20; sys_platform == 'win32'",
-    "sentence-transformers>=5",
-    "tokenizers>=0.20",
-    "torch>=2.6",
+    "tokenizers>=0.20,<1",  # 1.0 has another interface
 ]
+# Used together with semantic. PyTorch also makes indexing on a GPU several times faster.
+tune = ["torch>=2.6"]
 
 # DirectML runs RapidOCR on any Windows GPU.
 rapidocr = [

@@ -61,6 +61,14 @@ def load(bib: str | None = None) -> Config:
                   data.get("ocr", "auto"))  # fmt: skip
 
 
+def use_model(cfg: Config, model: str) -> None:
+    """Make this the library's embedding model from now on."""
+    if load().bib != cfg.bib:
+        raise BibctlError("the model can only be changed for the configured library, not with --bib")
+    cfg.model = model
+    save(cfg)
+
+
 def save(cfg: Config) -> Path:
     path = home() / "config.toml"
     path.parent.mkdir(parents=True, exist_ok=True)

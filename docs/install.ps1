@@ -1,6 +1,6 @@
 # Installs bibctl, or updates it. https://guillochon.github.io/bibctl/
 #   powershell -ExecutionPolicy ByPass -c "irm https://guillochon.github.io/bibctl/install.ps1 | iex"
-# To add search by meaning (a download of several GB), first set $env:BIBCTL_EXTRAS = 'semantic'
+# To add search by meaning (a download of about 300 MB), first set $env:BIBCTL_EXTRAS = 'semantic'
 & {
     $ErrorActionPreference = 'Stop'
     if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
@@ -10,7 +10,7 @@
     }
     $extras = if ($env:BIBCTL_EXTRAS) { "[$env:BIBCTL_EXTRAS]" } else { '' }
     $source = if ($env:BIBCTL_SOURCE) { $env:BIBCTL_SOURCE } else { 'https://github.com/guillochon/bibctl/archive/refs/heads/main.zip' }
-    # Only matters for the semantic extra: picks the PyTorch build that suits this GPU
+    # Only matters for the tune extra: picks the PyTorch build that suits this GPU
     if (-not $env:UV_TORCH_BACKEND) { $env:UV_TORCH_BACKEND = 'auto' }
     # uv reports progress on stderr, which must not count as an error
     $ErrorActionPreference = 'Continue'

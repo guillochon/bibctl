@@ -19,7 +19,7 @@
    For any other agent, add a stdio MCP server with the command `bibctl` and the argument `mcp`.
 5. Tell the user to start a new session in the agent. Check with: bibctl search -n 3 WORDS
 
-Optional, ask first: search by meaning is a download of several GB. Set the environment variable
+Optional, ask first: search by meaning is a download of about 300 MB. Set the environment variable
 BIBCTL_EXTRAS=semantic, run the installer again, then `bibctl index`.
 
 ## Using it

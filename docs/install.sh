@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs bibctl, or updates it. https://guillochon.github.io/bibctl/
 #   curl -LsSf https://guillochon.github.io/bibctl/install.sh | sh
-# To add search by meaning (a download of several GB):
+# To add search by meaning (a download of about 300 MB):
 #   curl -LsSf https://guillochon.github.io/bibctl/install.sh | BIBCTL_EXTRAS=semantic sh
 set -eu
 
@@ -14,7 +14,7 @@ main() {
     fi
     extras="${BIBCTL_EXTRAS:+[$BIBCTL_EXTRAS]}"
     source="${BIBCTL_SOURCE:-https://github.com/guillochon/bibctl/archive/refs/heads/main.zip}"
-    # Only matters for the semantic extra: picks the PyTorch build that suits this GPU
+    # Only matters for the tune extra: picks the PyTorch build that suits this GPU
     export UV_TORCH_BACKEND="${UV_TORCH_BACKEND:-auto}"
     uv tool install --force --refresh-package bibctl --reinstall-package bibctl "bibctl$extras @ $source"
     bin="$(uv tool dir --bin)"

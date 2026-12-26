@@ -109,7 +109,8 @@ def test_scans_are_read_by_windows_ocr(app, folder):
 
 
 def test_meaning_search(indexed):
-    pytest.importorskip("sentence_transformers")
+    pytest.importorskip("onnxruntime")
+    pytest.importorskip("tokenizers")
     assert "not indexed yet" in indexed.search("fruit")["note"]
     try:
         indexed.semantic.update()
