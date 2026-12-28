@@ -10,8 +10,10 @@ from __future__ import annotations
 import importlib.util
 import re
 import shutil
+import statistics
 import subprocess
 import sys
+from itertools import pairwise
 
 from . import BibctlError
 
@@ -122,11 +124,73 @@ def rows(boxes: list[tuple], backwards: bool = False) -> str:
     return "\n".join("  ".join(b[4] for b in sorted(r, key=lambda b: b[0], reverse=backwards)) for r in out)
 
 
+def long_lines(boxes: list[tuple]) -> list[tuple]:
+    """The lines of the main text, which are longer than notes and page numbers."""
+    lengths = sorted(b[3] - b[1] for b in boxes)
+    longest = lengths[-3] if len(boxes) > 20 else lengths[-1]
+    # The shadow between two pages can pass for a line or two that are far longer than all others.
+    return [b for b in boxes if longest * 0.6 < b[3] - b[1] < longest * 1.5]
+
+
+def gutter(boxes: list[tuple]) -> float | None:
+    """The place between the two pages of a scan that shows both, or None if it shows one."""
+    left, right = min(b[0] for b in boxes), max(b[2] for b in boxes)
+    if right - left < max(b[3] for b in boxes) - min(b[1] for b in boxes):
+        return None
+    lines = long_lines(boxes)
+    width = statistics.median(b[2] - b[0] for b in lines)
+    gaps = [(q - p, (p + q) / 2) for p, q in pairwise(sorted((b[0] + b[2]) / 2 for b in lines))]
+    usual = statistics.median([gap for gap, _ in gaps if gap > width / 2] or [0])  # the others are in one column
+    gap, middle = max((g for g in gaps if 0.35 < (g[1] - left) / (right - left) < 0.65), default=(0, 0))
+    return middle if gap > usual * 1.8 else None
+
+
+def blocks(lines: list[tuple]) -> list[float]:
+    """Where a page is cut that prints its lines in two or more blocks, one above the other.
+
+    Few lines may cross a cut, and each side needs a good part of the text: a column that OCR
+    found in two pieces does not make a block.
+    """
+    if not lines:
+        return []
+    slack = statistics.median(b[2] - b[0] for b in lines) / 2
+    total = sum(b[3] - b[1] for b in lines)
+    best = None
+    for y in {b[3] for b in lines}:
+        above, below = ([b for b in lines if ((b[1] + b[3]) / 2 < y) == upper] for upper in (True, False))
+        above, below = [b for b in above if b[3] <= y + slack], [b for b in below if b[1] >= y - slack]
+        sizes = [sum(b[3] - b[1] for b in side) for side in (above, below)]
+        if min(len(above), len(below)) >= 3 and min(sizes) > total / 5 and sum(sizes) > total * 0.9:
+            best = max(best or (0, 0), (sum(sizes), y))
+    if not best:
+        return []
+    y = best[1]
+    parts = [[b for b in lines if ((b[1] + b[3]) / 2 < y) == upper] for upper in (True, False)]
+    return [*blocks(parts[0]), y, *blocks(parts[1])]
+
+
 def vertical_order(boxes: list[tuple]) -> str:
     """Join lines that run from top to bottom, from the right one to the left one.
 
-    Notes above or below the main lines come after them.
+    If the lines stand in blocks, one above the other, each page is read block by block.
     """
+    pages = [boxes]
+    if (middle := gutter(boxes)) is not None:
+        pages = [[b for b in boxes if ((b[0] + b[2]) / 2 > middle) == right] for right in (True, False)]
+    lines = long_lines(boxes)
+    cuts = [blocks([b for b in page if b in lines]) for page in pages]
+    if not any(cuts):
+        return one_block(boxes)
+    out = []
+    for page, at in zip(pages, cuts, strict=True):
+        for top, bottom in pairwise([float("-inf"), *at, float("inf")]):
+            if block := [b for b in page if top <= (b[1] + b[3]) / 2 < bottom]:
+                out.append(one_block(block))
+    return "\n".join(out)
+
+
+def one_block(boxes: list[tuple]) -> str:
+    """Join the lines of a block. Notes above or below the main lines come after them."""
     longest = max(b[3] - b[1] for b in boxes)
     main = [b for b in boxes if b[3] - b[1] > longest * 0.6]
     top, bottom = min(b[1] for b in main), max(b[3] for b in main)

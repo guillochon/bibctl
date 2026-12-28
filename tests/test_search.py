@@ -213,6 +213,24 @@ def test_reading_order_of_other_scripts():
     assert ocr.arrange(words, "arabic").splitlines() == ["في  سنة", "الله"]
 
 
+def test_pages_with_two_blocks_of_columns():
+    # A scan of two pages, each with an upper and a lower block, and the shadow between them.
+    def page(left: int, name: str) -> list[tuple]:
+        return [(left + 60 * (4 - n), top, left + 60 * (4 - n) + 40, top + 400, f"{name}{block}{n}")
+                for block, top in (("上", 100), ("下", 530)) for n in range(5)]  # fmt: skip
+
+    spread = [*page(0, "左"), *page(900, "右"), (700, 0, 740, 1000, "影")]
+    names = [f"{p}{block}{n}" for p in "右左" for block in "上下" for n in range(5)]
+    assert [w for w in ocr.arrange(spread, "usual").split() if w != "影"] == names
+    # One page is read as one, and a few lines in two pieces are not blocks.
+    assert ocr.arrange(page(0, "左"), "usual").split() == names[10:]
+    columns = [(60 * n, 100, 60 * n + 40, 930, f"列{n}") for n in range(4, 10)]
+    broken = [b for b in page(-180, "左") if b[0] >= 0]
+    assert ocr.arrange([*columns, *broken], "usual").split()[-4:] == ["左上0", "左下0", "左上1", "左下1"]
+    # Boxes that are wider than the space between them do not make blocks without end.
+    assert ocr.blocks([(0, 10 * n, 90, 10 * n + 12, "短") for n in range(12)]) is not None
+
+
 def test_lines_of_korean_papers():
     from bibctl.rapid import korean_or_usual
 
