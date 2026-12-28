@@ -47,7 +47,7 @@ wheels = [
 
 [[package]]
 name = "bibctl"
-version = "0.2.0"
+version = "0.3.0"
 source = { editable = "." }
 dependencies = [
     { name = "httpx" },
@@ -96,7 +96,7 @@ requires-dist = [
     { name = "onnxruntime-directml", marker = "sys_platform == 'win32' and extra == 'rapidocr'", specifier = ">=1.20" },
     { name = "onnxruntime-directml", marker = "sys_platform == 'win32' and extra == 'semantic'", specifier = ">=1.20" },
     { name = "pypdfium2", specifier = ">=5" },
-    { name = "rapidocr", marker = "extra == 'rapidocr'", specifier = ">=3.2" },
+    { name = "rapidocr", marker = "extra == 'rapidocr'", specifier = ">=3.10,<4" },
     { name = "tokenizers", marker = "extra == 'semantic'", specifier = ">=0.20,<1" },
     { name = "torch", marker = "sys_platform == 'win32' and extra == 'tune'", specifier = ">=2.6", index = "https://download.pytorch.org/whl/cu132" },
     { name = "torch", marker = "sys_platform != 'win32' and extra == 'tune'", specifier = ">=2.6" },
