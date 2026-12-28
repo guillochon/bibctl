@@ -107,6 +107,8 @@ def _parser() -> argparse.ArgumentParser:
     c.add_argument("--no-meaning", action="store_true", help="skip search by meaning")
     c.add_argument("--ocr", choices=["auto", "off", *ENGINES], help="how to read scans (default: the setting)")
     c.add_argument("--redo-ocr", action="store_true", help="read scans again if another engine did them")
+    c.add_argument("--force-ocr", nargs="+", metavar="KEY", default=[],
+                   help="read all PDFs of these papers with OCR, even if they hold text")  # fmt: skip
     c.add_argument("--workers", type=int, default=4)
     c = cmd("tune", "Fine-tune the model for search by meaning on this library")
     c.add_argument("--start", metavar="MODEL", help="the model to start from (default: snowflake-arctic-embed-m-v1.5)")
@@ -173,7 +175,7 @@ def _index(app, a) -> dict:
             end = "\r" if sys.stderr.isatty() and done < total else "\n"
             print(f"{done}/{total} {name:<40.40}", end=end, file=sys.stderr, flush=True)
 
-    out = app.index.update(show, a.workers, a.ocr or app.cfg.ocr, a.redo_ocr)
+    out = app.index.update(show, a.workers, a.ocr or app.cfg.ocr, a.redo_ocr, a.force_ocr)
     if not a.no_meaning and app.semantic.installed():
         print("Preparing search by meaning...", file=sys.stderr)
         app.semantic.update(lambda d, t: show(d, t, "passages"))

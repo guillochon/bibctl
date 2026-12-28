@@ -4,7 +4,7 @@ import threading
 import pytest
 from conftest import make_pdf
 
-from bibctl import BibctlError, ocr
+from bibctl import BibctlError, index, ocr
 from bibctl.app import App
 from bibctl.index import _extract, parse_pages
 from bibctl.search import fts_query
@@ -78,6 +78,36 @@ def test_ocr_choice(monkeypatch):
         ocr.choose("rapidocr")
     monkeypatch.setattr(ocr, "available", lambda: [])
     assert ocr.choose() is None and "No OCR engine" in ocr.suggestion(set(), 3)
+
+
+def test_forced_ocr_replaces_garbled_text(app, monkeypatch):
+    app.index.update(workers=1, engine="off")
+    with app.index.connect() as db:
+        path, uid = db.execute("SELECT f.path, l.uid FROM files f JOIN links l ON l.file_id=f.id"
+                               " WHERE f.status='ok'").fetchone()  # fmt: skip
+    kept = lambda: "".join(p["text"] for p in app.index.read(uid)["pages"])  # noqa: E731
+    before = kept()
+    seen = []
+
+    def run(result):
+        def fake(job, args, workers):
+            if job is index._ocr:
+                seen.extend(args)
+                yield from ((p, result) for p in args)
+
+        monkeypatch.setattr(app.index, "_run_all", fake)
+        return app.index.update(workers=1, engine="tesseract", force=[uid])
+
+    monkeypatch.setattr(ocr, "available", lambda: ["tesseract"])
+    run(("no_text", [], "OCR failed"))
+    assert path in seen and kept() == before  # a failure keeps the text
+    run(("ocr", ["三月隕星如月" * 30], ""))
+    assert "隕星如月" in kept()
+    seen.clear()
+    app.index.update(workers=1, engine="tesseract")
+    assert path not in seen  # only when asked
+    with pytest.raises(BibctlError, match="no OCR engine"):
+        app.index.update(workers=1, engine="off", force=[uid])
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows OCR")

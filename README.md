@@ -186,6 +186,14 @@ needs them. It is slow without a GPU. To use it, set `BIBCTL_EXTRAS` to `rapidoc
 bibctl index --ocr rapidocr --redo-ocr
 ```
 
+Some scans come with text from another program, and that text can be garbled, above all in old books and
+in scripts other than Latin. bibctl cannot tell and does not read such a PDF again by itself. To read all
+PDFs of a paper again, give its key:
+
+```sh
+bibctl index --ocr rapidocr --force-ocr Huang:1600a
+```
+
 ## Backups and privacy
 
 - bibctl records every change so that you can undo it, including changes to PDFs. If you have changed

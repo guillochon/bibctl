@@ -235,12 +235,17 @@ class Index:
             db.execute("INSERT INTO pages_fts(rowid,text) VALUES(?,?)", (rid, text))
 
     def update(self, progress: Callable[[int, int, str], None] | None = None,
-               workers: int = 4, engine: str = "auto", redo_ocr: bool = False) -> dict:  # fmt: skip
+               workers: int = 4, engine: str = "auto", redo_ocr: bool = False,
+               force: Iterable[str] = ()) -> dict:  # fmt: skip
         """Index new and changed PDFs, and forget removed ones. Safe to interrupt.
 
         Scans are then read with OCR. `redo_ocr` repeats that for scans read by another engine.
+        `force` names papers whose PDFs are read with OCR even if they hold text, which may be garbled.
         """
         chosen = ocr.choose(engine)
+        forced = self._pdfs_of(force)
+        if forced and not chosen:
+            raise BibctlError("no OCR engine to read these papers with: OCR is off, or none is installed")
         with self.connect() as db:
             self.sync_papers(db)
             disk = self.lib.disk_files()
@@ -263,9 +268,20 @@ class Index:
                 if progress:
                     progress(done, len(todo), Path(path).name)
             self._find_scans(db)
-            read = self._read_scans(db, disk, chosen, redo_ocr, workers, progress) if chosen else 0
+            read = self._read_scans(db, disk, chosen, redo_ocr, forced, workers, progress) if chosen else 0
             self._sync_links(db, self.lib.papers())
         return {"indexed": done, "scans_read": read, **self.status()}
+
+    def _pdfs_of(self, keys: Iterable[str]) -> set[str]:
+        """The PDFs of some papers, as lower-case paths in the PDF folder."""
+        out = set()
+        for key in keys:
+            paper = self.lib.find(key)
+            pdfs = {norm(rel).lower() for _, rel in paper.files if rel and rel.lower().endswith(".pdf")}
+            if not pdfs:
+                raise BibctlError(f"{paper.uid} has no PDF")
+            out |= pdfs
+        return out
 
     @staticmethod
     def _find_scans(db: sqlite3.Connection) -> None:
@@ -277,12 +293,14 @@ class Index:
                 db.execute("UPDATE files SET status='no_text' WHERE id=?", (fid,))
         db.commit()
 
-    def _read_scans(self, db, disk: dict, engine: str, redo: bool, workers: int, progress) -> int:
+    def _read_scans(self, db, disk: dict, engine: str, redo: bool, forced: set[str], workers: int,
+                    progress) -> int:  # fmt: skip
         rows = db.execute(
-            "SELECT path, size, mtime FROM files WHERE (status='no_text' AND ocr IS NULL)"
-            " OR (? AND status IN ('no_text', 'ocr') AND ocr IS NOT ?) ORDER BY pages",
+            "SELECT path, size, mtime, (status='no_text' AND ocr IS NULL)"
+            " OR (? AND status IN ('no_text', 'ocr') AND ocr IS NOT ?) FROM files ORDER BY pages",
             (redo, engine)).fetchall()  # fmt: skip
-        scans = {path: (size, mtime) for path, size, mtime in rows if path in disk}
+        scans = {path: (size, mtime) for path, size, mtime, due in rows
+                 if path in disk and (due or path.lower() in forced)}  # fmt: skip
         jobs = {path: (disk[path].path, engine) for path in scans}
         done = 0
         if engine == "rapidocr" and jobs:  # it reads pages of several files at once
@@ -292,7 +310,8 @@ class Index:
             results = self._run_all(_ocr, jobs, workers)
         for path, result in results:
             done += 1
-            if result[1] or not redo:  # keep earlier text if a second engine fails
+            # Keep earlier text if a second engine fails, or finds nothing in a PDF that held text.
+            if result[0] == "ocr" if path.lower() in forced else result[1] or not redo:
                 self._store_file(db, path, *scans[path], result, engine)
                 db.commit()
             if progress:
